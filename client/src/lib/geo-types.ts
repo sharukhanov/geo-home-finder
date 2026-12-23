@@ -1,3 +1,4 @@
+import type { Zone } from "@shared/schema";
 import type { MultiPolygon } from "geojson";
 
 export type Transport = "public_transport" | "driving" | "walking";
@@ -18,7 +19,7 @@ export type CalculateResponse =
     }
   | {
       mode: "circle";
-      zones: unknown[];
+      zones: Zone[];
       /**
        * Ways of travelling the routing provider had no data for. Empty when
        * the fallback happened for some other reason.

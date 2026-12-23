@@ -10,6 +10,7 @@ interface ResultCardProps {
   hasOptimal: boolean;
   districts: string[];
   points: AttractionPoint[];
+  onRetry: () => void;
   approximate?: boolean;
   /** Ways of travelling 2GIS had no data for, when the result is approximate. */
   failedTransports?: Transport[];
@@ -19,6 +20,7 @@ export function ResultCard({
   hasOptimal,
   districts,
   points,
+  onRetry,
   approximate = false,
   failedTransports = [],
 }: ResultCardProps) {
@@ -29,27 +31,30 @@ export function ResultCard({
     () => typeof window !== "undefined" && window.innerWidth < 1024,
   );
 
-  const title = hasOptimal ? "Ищите жильё в зелёной зоне" : "Общей зоны нет";
-
-  // An approximate result looks the same as a real one, so say so where it
-  // can't be missed — and, when we know which way of travelling 2GIS has no
-  // data for, name the switch that would fix it.
-  const missing = failedTransports
-    .map((t) => TRANSPORT_LABELS[t]?.label)
-    .filter(Boolean);
-  const canRetryByCar = missing.length > 0 && !failedTransports.includes("driving");
+  const title = approximate
+    ? hasOptimal ? "Оценка по прямой" : "Маршруты недоступны"
+    : hasOptimal ? "Зона поиска жилья" : "Общей зоны нет";
+  const subtitle = approximate
+    ? hasOptimal ? "Оранжевые круги не учитывают дороги, транспорт и пробки. Сверьте поездку перед просмотром."
+      : "По прямой общую зону оценить не удалось. Попробуйте рассчитать маршруты позже."
+    : hasOptimal
+      ? points.length === 1 ? "Зелёным показана зона для одного места. Добавьте ещё одно, чтобы найти пересечение."
+        : "В зелёной зоне поездки укладываются в ваши лимиты по оценке 2ГИС. Проверьте адрес квартиры в панели мест."
+      : "Синим показаны зоны отдельных мест. Попробуйте увеличить один из лимитов на 5–10 минут.";
+  const dot = approximate ? "bg-amber-500" : hasOptimal ? "bg-emerald-500" : "bg-blue-500";
+  const missing = failedTransports.map(t => TRANSPORT_LABELS[t]?.label).filter(Boolean);
 
   if (collapsed) {
     return (
       <button
         type="button"
         onClick={() => setCollapsed(false)}
-        className="absolute bottom-28 left-4 right-4 lg:bottom-4 lg:left-auto lg:right-4 lg:max-w-xs z-20 flex items-center gap-2 rounded-2xl bg-white/90 backdrop-blur-xl shadow-lg px-4 py-3 text-left"
+        className="absolute bottom-32 left-4 right-4 lg:bottom-7 lg:left-auto lg:right-4 lg:max-w-xs z-20 flex items-center gap-2 rounded-2xl bg-white/90 backdrop-blur-xl shadow-lg px-4 py-3 text-left"
       >
         <span
           className={
             "w-3 h-3 rounded-sm flex-none " +
-            (hasOptimal ? "bg-emerald-500" : "border border-blue-500 bg-blue-100")
+            dot
           }
         />
         <span className="font-medium text-slate-900 text-sm truncate flex-1">{title}</span>
@@ -60,70 +65,26 @@ export function ResultCard({
 
   return (
     // Sits above the phone's bottom bar; back to the corner from lg up.
-    <Card className="absolute bottom-28 left-4 right-4 lg:bottom-4 lg:left-auto lg:right-4 lg:max-w-xs z-20 rounded-2xl bg-white/95 backdrop-blur-xl border-slate-200/70 shadow-xl animate-in slide-in-from-bottom-2 duration-300 max-h-[40vh] overflow-y-auto">
+    <Card className="absolute bottom-32 left-4 right-4 lg:bottom-7 lg:left-auto lg:right-4 lg:max-w-xs z-20 rounded-2xl bg-white/95 backdrop-blur-xl border-slate-200/70 shadow-xl animate-in slide-in-from-bottom-2 duration-300 max-h-[40vh] overflow-y-auto">
       <CardContent className="p-4 space-y-2">
-        {hasOptimal ? (
-          <>
-            <div className="flex items-start gap-2">
-              <div className="w-3 h-3 bg-emerald-500 rounded-sm mt-1 flex-none" />
-              <div className="flex-1">
-                <div className="font-medium text-slate-900 text-sm">
-                  Ищите жильё в зелёной зоне
-                </div>
-                <div className="text-xs text-slate-600 mt-0.5">
-                  Отсюда вы успеваете во все свои места вовремя.
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCollapsed(true)}
-                aria-label="Свернуть"
-                className="p-1 -mt-1 -mr-1 text-slate-400 hover:text-slate-600 flex-none"
-              >
-                <ChevronDown className="w-4 h-4" />
-              </button>
-            </div>
-
-            {districts.length > 0 && (
-              <div className="text-sm text-slate-700 pt-1">
-                <span className="text-slate-500 text-xs">Районы: </span>
-                {districts.slice(0, 8).join(", ")}
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="flex items-start gap-2">
-            <div className="w-3 h-3 border border-blue-500 bg-blue-100 rounded-sm mt-1 flex-none" />
-            <div className="flex-1">
-              <div className="font-medium text-slate-900 text-sm">Общей зоны нет</div>
-              <div className="text-xs text-slate-600 mt-0.5">
-                До всех мест не успеть за заданное время. Синим — куда успеваете
-                от каждого места отдельно. Увеличьте время или выберите места ближе.
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setCollapsed(true)}
-              aria-label="Свернуть"
-              className="p-1 -mt-1 -mr-1 text-slate-400 hover:text-slate-600 flex-none"
-            >
-              <ChevronDown className="w-4 h-4" />
-            </button>
+        <div className="flex items-start gap-2">
+          <div className={`w-3 h-3 rounded-sm mt-1 flex-none ${dot}`} />
+          <div className="flex-1" role="status">
+            <h2 className="font-semibold text-slate-900">{title}</h2>
+            <p className="text-sm text-slate-600 mt-1">{subtitle}</p>
           </div>
-        )}
-
+          <button type="button" onClick={() => setCollapsed(true)} aria-label="Свернуть"
+            className="p-1 text-slate-500 hover:text-slate-800">
+            <ChevronDown className="w-5 h-5" />
+          </button>
+        </div>
+        {!!districts.length && <p className="text-sm text-slate-700">Районы рядом с зоной: {districts.slice(0, 8).join(", ")}</p>}
         {approximate && (
-          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
-            <span className="font-medium">Расчёт приблизительный, по прямой линии.</span>{" "}
-            {missing.length > 0 ? (
-              <>
-                У 2ГИС нет маршрутов для этого города
-                {missing.length === 1 ? ` (${missing[0]})` : ` (${missing.join(", ")})`}.
-                {canRetryByCar && " Попробуйте изменить место на «На машине» — по автодорогам данные есть почти везде."}
-              </>
-            ) : (
-              "Не удалось получить данные о маршрутах."
-            )}
+          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-950">
+            {points.some(p => p.travelTimeMinutes > 60)
+              ? "Уменьшите время в пути до 60 минут для каждого места."
+              : <>Нет ответа по маршрутам{missing.length ? ` (${missing.join(", ")})` : ""}.
+                  <button type="button" className="block font-medium underline mt-1" onClick={onRetry}>Повторить расчёт</button></>}
           </div>
         )}
 
@@ -151,7 +112,7 @@ export function ResultCard({
             <div className="text-slate-500 pt-1">
               {approximate
                 ? "Приблизительный расчёт по прямой линии."
-                : "Данные 2ГИС: реальное время в пути с учётом типичных пробок в будни."}
+                : "Оценка 2ГИС на будний день по московскому времени."}
             </div>
           </div>
         )}
@@ -160,7 +121,6 @@ export function ResultCard({
           context={{
             hasOptimal,
             approximate,
-            districts,
             places: points.map((p) => ({
               type: p.type,
               transport: p.transport,

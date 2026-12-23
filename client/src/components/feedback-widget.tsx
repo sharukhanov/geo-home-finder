@@ -16,9 +16,11 @@ export function FeedbackWidget({ context }: FeedbackWidgetProps) {
   const [rating, setRating] = useState<"like" | "dislike" | null>(null);
   const [feedbackId, setFeedbackId] = useState<number | null>(null);
   const [comment, setComment] = useState("");
+  const [failed, setFailed] = useState(false);
   const [sent, setSent] = useState(false);
 
   const rate = async (value: "like" | "dislike") => {
+    setFailed(false);
     setRating(value);
     try {
       const response = await apiRequest("POST", "/api/feedback", {
@@ -29,12 +31,15 @@ export function FeedbackWidget({ context }: FeedbackWidgetProps) {
       const data = (await response.json()) as { id: number };
       setFeedbackId(data.id);
     } catch {
-      // The rating is best-effort; don't block the user on a failure.
+      setRating(null);
+      setFailed(true);
     }
   };
 
   const sendComment = async () => {
-    if (!feedbackId || !comment.trim()) {
+    if (!feedbackId) return;
+    setFailed(false);
+    if (!comment.trim()) {
       setSent(true);
       return;
     }
@@ -44,7 +49,8 @@ export function FeedbackWidget({ context }: FeedbackWidgetProps) {
         userId: getUserId(),
       });
     } catch {
-      // ignore
+      setFailed(true);
+      return;
     }
     setSent(true);
   };
@@ -59,6 +65,7 @@ export function FeedbackWidget({ context }: FeedbackWidgetProps) {
 
   return (
     <div className="border-t pt-2 space-y-2">
+      {failed && <p role="alert" className="text-xs text-amber-900">Не удалось сохранить отзыв. Попробуйте ещё раз.</p>}
       {rating === null ? (
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-slate-600">Результат оказался полезным?</span>
@@ -97,7 +104,7 @@ export function FeedbackWidget({ context }: FeedbackWidgetProps) {
             rows={2}
             className="text-sm"
           />
-          <Button size="sm" className="w-full h-8" onClick={sendComment}>
+          <Button size="sm" className="w-full h-8" disabled={!feedbackId} onClick={sendComment}>
             Отправить
           </Button>
         </div>

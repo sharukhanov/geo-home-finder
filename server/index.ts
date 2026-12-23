@@ -27,30 +27,12 @@ app.get("/healthz", (_req, res) => res.json({ ok: true }));
 app.use((req, res, next) => {
   const start = Date.now();
   const path = req.path;
-  let capturedJsonResponse: Record<string, any> | undefined = undefined;
-
-  const originalResJson = res.json;
-  res.json = function (bodyJson, ...args) {
-    capturedJsonResponse = bodyJson;
-    return originalResJson.apply(res, [bodyJson, ...args]);
-  };
-
+  // Never log addresses, response payloads, query strings or browser IDs.
   res.on("finish", () => {
-    const duration = Date.now() - start;
     if (path.startsWith("/api")) {
-      let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse) {
-        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
-      }
-
-      if (logLine.length > 80) {
-        logLine = logLine.slice(0, 79) + "…";
-      }
-
-      log(logLine);
+      log(`${req.method} ${req.route?.path ?? "/api"} ${res.statusCode} in ${Date.now() - start}ms`);
     }
   });
-
   next();
 });
 
@@ -81,7 +63,7 @@ app.use((req, res, next) => {
     // Log and respond. Re-throwing here used to escape the handler after the
     // response was already sent, which could take the process down — one bad
     // request repeated was effectively a self-inflicted outage.
-    console.error("Unhandled request error:", err);
+    console.error("Unhandled request error:", status);
     if (!res.headersSent) {
       res.status(status).json({ message });
     }
@@ -105,8 +87,7 @@ app.use((req, res, next) => {
   const port = parseInt(process.env.PORT || '5000', 10);
   server.listen({
     port,
-    host: "0.0.0.0",
-    reusePort: true,
+    host: process.env.HOST ?? "0.0.0.0",
   }, () => {
     log(`serving on port ${port}`);
   });

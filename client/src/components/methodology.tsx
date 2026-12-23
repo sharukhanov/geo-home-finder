@@ -19,71 +19,15 @@ export function Methodology({ open, onClose, showBack = false }: MethodologyProp
         </DialogHeader>
 
         <div className="space-y-4 text-sm text-slate-700">
-          <div className="flex items-start gap-3">
-            <div className="text-2xl flex-none">1️⃣</div>
-            <div>
-              <div className="font-semibold text-slate-900">Зона вокруг каждого места</div>
-              Для каждого вашего места мы строим «зону доступности»: область, из
-              которой до него можно добраться за указанное вами время. Это не круг —
-              расчёт идёт по реальным дорогам и маршрутам транспорта, поэтому вдоль
-              шоссе и линий метро зона вытягивается дальше.
-            </div>
+          <p>Для каждого места мы просим 2ГИС построить зону, из которой можно доехать до него за выбранное время. Учитываем транспорт для каждого места отдельно.</p>
+          <div className="space-y-3">
+            <p className="rounded-xl p-3 bg-emerald-50 text-emerald-950"><strong>Зелёная зона.</strong> Здесь сходятся все условия. На границе проверьте маршрут от конкретного дома.</p>
+            <p className="rounded-xl p-3 bg-blue-50 text-blue-950"><strong>Синие зоны.</strong> Общей части нет. Попробуйте увеличить время для одного места.</p>
+            <p className="rounded-xl p-3 bg-amber-50 text-amber-950"><strong>Оранжевые круги.</strong> Маршруты недоступны. Это грубая оценка по прямой со скоростью 18 км/ч для всех способов поездки. Для пеших маршрутов она особенно неточна.</p>
           </div>
-
-          <div className="flex items-start gap-3">
-            <div className="text-2xl flex-none">2️⃣</div>
-            <div>
-              <div className="font-semibold text-slate-900">Учитываем время суток</div>
-              Вы говорите, во сколько обычно бываете в этом месте (например, на
-              работе к 9:00). Расчёт берёт типичные пробки и расписание транспорта
-              именно на этот час буднего дня — утром в час пик зона заметно меньше,
-              чем днём.
-            </div>
-          </div>
-
-          <div className="flex items-start gap-3">
-            <div className="text-2xl flex-none">3️⃣</div>
-            <div>
-              <div className="font-semibold text-slate-900">Пересекаем зоны</div>
-              Зелёная зона на карте — это общая часть всех зон. Если она есть,
-              значит из этих районов вы успеваете во <strong>все</strong> свои места
-              за отведённое время. Если общей части нет, мы покажем зоны каждого
-              места отдельно, чтобы было видно, почему они не пересеклись.
-            </div>
-          </div>
-
-          <div className="flex items-start gap-3">
-            <div className="text-2xl flex-none">🔍</div>
-            <div>
-              <div className="font-semibold text-slate-900">Проверка адреса</div>
-              Для конкретной квартиры мы считаем иначе — строим настоящий маршрут
-              от неё до каждого вашего места и показываем точное время в минутах.
-            </div>
-          </div>
-
-          <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 space-y-1">
-            <div className="font-semibold text-slate-900">Что важно знать</div>
-            <ul className="list-disc list-inside space-y-1">
-              <li>
-                Время считается <strong>«от двери до двери»</strong>: пешком до
-                остановки, ожидание, поездка и путь от остановки. Поэтому оно обычно
-                больше, чем «время от метро до метро».
-              </li>
-              <li>
-                Пробки берутся <strong>типичные для буднего дня</strong> на выбранный
-                час, а не прямо сейчас.
-              </li>
-              <li>
-                Граница зоны — это оценка. Адрес на самой границе стоит
-                перепроверить через «Проверить адрес».
-              </li>
-            </ul>
-          </div>
-
-          <div className="text-xs text-slate-500 border-t pt-3">
-            Данные о дорогах, пробках и расписаниях транспорта — 2ГИС.
-            Карта — OpenStreetMap.
-          </div>
+          <p><strong>Когда выезжать.</strong> Если к 9:00 нужно быть на работе и на дорогу есть 40 минут, запрашиваем выезд в 8:20 ближайшего следующего буднего дня по Москве. Праздники не учитываем.</p>
+          <p><strong>Адрес квартиры.</strong> Отдельно запрашиваем маршруты от дома до ваших мест без заданного часа. Результат может отличаться из-за пробок и расписания. Сверьте его перед поездкой.</p>
+          <p className="text-xs text-slate-600">Маршруты даёт <a className="underline" href="https://dev.2gis.ru" target="_blank" rel="noreferrer">2ГИС</a>. Карта OpenStreetMap. Объявлений здесь нет.</p>
 
           {showBack && (
             <Button variant="outline" className="w-full" onClick={onClose}>

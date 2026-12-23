@@ -100,7 +100,7 @@ export const insertAttractionPointSchema = createInsertSchema(attractionPoints)
     address: z.string().min(1).max(500),
     latitude: z.number().min(-90).max(90),
     longitude: z.number().min(-180).max(180),
-    travelTimeMinutes: z.number().int().min(5).max(180),
+    travelTimeMinutes: z.number().int().min(5).max(60),
     arrivalHour: z.number().int().min(0).max(23).default(9),
     transport: z.enum(TRANSPORT_MODES).default("public_transport"),
   });

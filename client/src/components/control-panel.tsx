@@ -12,6 +12,7 @@ interface ControlPanelProps {
   onClearSelectedPoint: () => void;
   onPointSelected: (lat: number, lng: number) => void;
   /** A place was saved — the caller decides whether to get out of the way. */
+  onFlatSelected: (point: {lat: number, lng: number} | null) => void;
   onPlaceAdded: () => void;
 }
 
@@ -20,6 +21,7 @@ export function ControlPanel({
   selectedPoint,
   onClearSelectedPoint,
   onPointSelected,
+  onFlatSelected,
   onPlaceAdded,
 }: ControlPanelProps) {
   const hasPoints = attractionPoints.length > 0;
@@ -36,10 +38,10 @@ export function ControlPanel({
           scarce and the onboarding already set the context. */}
       <div className="hidden lg:block px-6 py-4 border-b border-slate-100">
         <h2 className="text-lg font-semibold text-slate-900">
-          Где снять или купить жильё?
+          Где искать жильё?
         </h2>
         <p className="text-sm text-slate-600 mt-1">
-          Добавьте места, куда ездите регулярно — покажем, где удобно жить.
+          Москва и окрестности. Время указано по Москве.
         </p>
       </div>
 
@@ -51,8 +53,7 @@ export function ControlPanel({
             header, where it stays reachable after this hint has gone. */}
         {!hasPoints && (
           <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm text-slate-700">
-            Добавьте 2–3 места (работа, зал…) — на карте зелёным покажем районы,
-            откуда вы успеваете во все из них.
+            Начните с работы или учёбы. Для каждого места задайте свой способ поездки и время в пути.
           </div>
         )}
 
@@ -90,7 +91,10 @@ export function ControlPanel({
 
         {hasPoints && (
           <div className="pt-2 border-t border-slate-100">
-            <AddressCheck onPointSelected={onPointSelected} />
+            <AddressCheck
+              key={attractionPoints.map(p => [p.id, p.transport, p.travelTimeMinutes, p.type, p.arrivalHour].join(":")).join("|")}
+              onPointSelected={onFlatSelected}
+            />
           </div>
         )}
       </div>

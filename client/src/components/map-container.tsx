@@ -144,6 +144,9 @@ export function MapContainer({ attractionPoints, zones, isochrones = [], optimal
     // Drop Leaflet's own prefix (it carries a flag icon). The OpenStreetMap
     // credit below stays — it is required by the map data licence.
     mapRef.current.attributionControl.setPrefix(false);
+    mapRef.current.attributionControl.addAttribution(
+      '<a href="https://dev.2gis.ru" target="_blank" rel="noreferrer">2ГИС</a>',
+    );
 
     // Basemap. Raster tiles by default, which every visitor can load; the
     // vector style only when one is configured, and only once its own server
@@ -251,7 +254,7 @@ export function MapContainer({ attractionPoints, zones, isochrones = [], optimal
       };
 
       const emoji = typeEmojis[point.type] ?? '📍';
-      const typeName = typeNames[point.type] ?? point.type;
+      const typeName = typeNames[point.type] ?? 'Другое';
       const arrival = String(point.arrivalHour).padStart(2, '0');
       const transportEmoji = transportEmojis[point.transport] ?? '🚇';
 
@@ -271,11 +274,12 @@ export function MapContainer({ attractionPoints, zones, isochrones = [], optimal
       const info = document.createElement("div");
       info.innerHTML = `
         <div style="font-weight:600">${emoji} ${typeName}</div>
-        <div style="font-size:13px;color:#475569;margin-top:2px">${point.address}</div>
+        <div data-address style="font-size:13px;color:#475569;margin-top:2px"></div>
         <div style="font-size:12px;color:#64748b;margin-top:2px">
           ${transportEmoji} до ${point.travelTimeMinutes} мин · к ${arrival}:00
         </div>
       `;
+      info.querySelector('[data-address]')!.textContent = point.address;
       popupEl.appendChild(info);
 
       const deleteBtn = document.createElement("button");
@@ -309,22 +313,17 @@ export function MapContainer({ attractionPoints, zones, isochrones = [], optimal
     zones.forEach(zone => {
       if (!mapRef.current) return;
 
-      const zoneColors: Record<string, {color: string, fillColor: string, fillOpacity: number}> = {
-        'ideal': { color: '#3B82F6', fillColor: '#3B82F6', fillOpacity: 0.3 },
-        'good': { color: '#10B981', fillColor: '#10B981', fillOpacity: 0.2 },
-        'far': { color: '#EF4444', fillColor: '#EF4444', fillOpacity: 0.1 }
-      };
-
-      const zoneStyle = zoneColors[zone.zoneType] || zoneColors.far;
-
       const circle = L.circle([zone.centerLatitude, zone.centerLongitude], {
         radius: zone.radiusMeters,
-        ...zoneStyle,
-        weight: zone.zoneType === 'ideal' ? 2 : zone.zoneType === 'good' ? 2 : 1
+        color: "#b45309", fillColor: "#fbbf24", fillOpacity: 0.18,
+        weight: 2, dashArray: "5 4", interactive: false,
       }).addTo(mapRef.current);
 
       zonesRef.current.push(circle);
     });
+    if (zonesRef.current.length) {
+      mapRef.current.fitBounds(L.featureGroup(zonesRef.current).getBounds(), { padding: [40, 40] });
+    }
   }, [zones]);
 
   // Update isochrones (real travel-time areas) and the optimal intersection.
@@ -396,13 +395,8 @@ export function MapContainer({ attractionPoints, zones, isochrones = [], optimal
 
     // Add new selected marker if point is selected
     if (selectedPoint) {
-      // Zoom to selected point
-      console.log('Zooming to selected point:', selectedPoint);
-      
-      // Smooth zoom to selected point
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         if (mapRef.current) {
-          console.log('Applying zoom...');
           const currentZoom = mapRef.current.getZoom();
           const targetZoom = Math.max(currentZoom, 15); // Сохраняем текущий зум если он больше 15
           
@@ -456,11 +450,10 @@ export function MapContainer({ attractionPoints, zones, isochrones = [], optimal
           <div class="text-sm text-slate-600 mt-1">
             ${selectedPoint.lat.toFixed(4)}, ${selectedPoint.lng.toFixed(4)}
           </div>
-          <div class="text-xs text-slate-500 mt-1">
-            Нажмите "Добавить точку" чтобы сохранить
-          </div>
+
         </div>
       `);
+      return () => clearTimeout(timer);
     }
   }, [selectedPoint]);
 

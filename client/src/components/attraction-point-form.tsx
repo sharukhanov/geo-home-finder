@@ -25,7 +25,7 @@ import { POINT_TYPES, getPointType, TRANSPORT_CHOICES } from "@/lib/point-types"
 
 const formSchema = insertAttractionPointSchema.extend({
   type: z.enum(["work", "study", "fitness", "hobby", "family", "shopping", "other"]),
-  travelTimeMinutes: z.number().min(10).max(120),
+  travelTimeMinutes: z.number().min(10).max(60),
   arrivalHour: z.number().min(0).max(23),
   transport: z.enum(["public_transport", "driving", "walking"]),
 });
@@ -150,15 +150,19 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
     form.setValue("address", fallback);
     setShowSuggestions(false);
 
+    let active = true;
     reverseGeocode({ lat: selectedPoint.lat, lng: selectedPoint.lng }).then((readable) => {
+      if (!active || form.getValues("address") !== fallback) return;
       skipSearchRef.current = true;
       setAddress(readable);
       form.setValue("address", readable);
     });
+    return () => { active = false; };
   }, [selectedPoint]);
 
   // Debounced address autocomplete.
   useEffect(() => {
+    setIsSearching(false);
     if (skipSearchRef.current) {
       skipSearchRef.current = false;
       return;
@@ -171,21 +175,24 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
       return;
     }
 
+    let active = true;
     setIsSearching(true);
     const timer = setTimeout(async () => {
       try {
         const results = await searchAddress(query);
+        if (!active) return;
         setSuggestions(results);
         setShowSuggestions(results.length > 0);
       } catch {
+        if (!active) return;
         setSuggestions([]);
         setShowSuggestions(false);
       } finally {
-        setIsSearching(false);
+        if (active) setIsSearching(false);
       }
     }, 500);
 
-    return () => clearTimeout(timer);
+    return () => { active = false; clearTimeout(timer); };
   }, [address]);
 
   // Update form when the travel-time slider changes.
@@ -203,6 +210,7 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
   };
 
   const handleAddressChange = (value: string) => {
+    setSuggestions([]);
     setAddress(value);
     form.setValue("address", value);
     setHasCoords(false); // typing invalidates previously resolved coordinates
@@ -383,14 +391,14 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
                 <Slider
                   value={travelTime}
                   onValueChange={setTravelTime}
-                  max={120}
+                  max={60}
                   min={10}
                   step={5}
                   className="w-full"
                 />
                 <div className="flex justify-between text-xs text-slate-500">
                   <span>10 мин</span>
-                  <span>2 часа</span>
+                  <span>60 мин</span>
                 </div>
               </div>
 
@@ -399,7 +407,7 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
                 name="arrivalHour"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Во сколько обычно здесь бываете</FormLabel>
+                    <FormLabel>К какому часу нужно приехать (МСК)</FormLabel>
                     <Select
                       onValueChange={(v) => field.onChange(parseInt(v, 10))}
                       value={String(field.value)}
@@ -418,7 +426,7 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
                       </SelectContent>
                     </Select>
                     <p className="text-xs text-slate-500">
-                      Учитываем типичные пробки на это время (в будни)
+                      Время выезда оцениваем по вашему лимиту на дорогу.
                     </p>
                     <FormMessage />
                   </FormItem>

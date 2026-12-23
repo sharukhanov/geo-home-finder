@@ -6,3 +6,9 @@ vite.config.ts.*
 *.tar.gz
 .env
 .env.local
+.env.*
+!.env.example
+/private/
+/outputs/
+/data/
+*.log

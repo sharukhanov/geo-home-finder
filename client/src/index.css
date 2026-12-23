@@ -68,6 +68,12 @@
   margin-bottom: 0;
 }
 
+@media (max-width: 1023px) {
+  .leaflet-bottom.leaflet-right .leaflet-control-attribution {
+    margin-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}
+
 /* Mute the basemap so the coloured zones read clearly on top of it.
    Zones, markers and popups are untouched.
 

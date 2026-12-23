@@ -1,6 +1,5 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import type { MultiPolygon } from "geojson";
 import { MapContainer } from "@/components/map-container";
 import { ControlPanel } from "@/components/control-panel";
 import { ResultCard } from "@/components/result-card";
@@ -13,9 +12,13 @@ import { cn } from "@/lib/utils";
 import { apiRequest } from "@/lib/queryClient";
 import { getUserId } from "@/lib/user-id";
 import { track, trackOnce } from "@/lib/track";
-import type { IsochroneFeature, CalculateResponse, Transport } from "@/lib/geo-types";
+import type { IsochroneFeature, CalculateResponse } from "@/lib/geo-types";
 import { useToast } from "@/hooks/use-toast";
 import type { AttractionPoint, Zone } from "@shared/schema";
+
+const NO_POINTS: AttractionPoint[] = [];
+const NO_ZONES: Zone[] = [];
+const NO_AREAS: IsochroneFeature[] = [];
 
 export default function Home() {
   const [isPanelOpen, setIsPanelOpen] = useState(false);
@@ -34,29 +37,18 @@ export default function Home() {
   const [returnToOnboarding, setReturnToOnboarding] = useState(false);
   const [isCalculating, setIsCalculating] = useState(false);
   const [selectedPoint, setSelectedPoint] = useState<{lat: number, lng: number} | null>(null);
-  const [isochrones, setIsochrones] = useState<IsochroneFeature[]>([]);
-  const [optimalArea, setOptimalArea] = useState<MultiPolygon | null>(null);
-  const [districts, setDistricts] = useState<string[]>([]);
-  const [useIsochrones, setUseIsochrones] = useState(false);
-  const [failedTransports, setFailedTransports] = useState<Transport[]>([]);
+  const [result, setResult] = useState<CalculateResponse | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [flat, setFlat] = useState<{lat: number, lng: number} | null>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const userId = getUserId();
 
-  const { data: attractionPoints = [] } = useQuery<AttractionPoint[]>({
+  const { data: attractionPoints = NO_POINTS, isError } = useQuery<AttractionPoint[]>({
     queryKey: ["/api/attraction-points"],
     queryFn: async () => {
       const response = await fetch(`/api/attraction-points?userId=${userId}`);
       if (!response.ok) throw new Error("Failed to fetch attraction points");
-      return response.json();
-    },
-  });
-
-  const { data: zones = [] } = useQuery<Zone[]>({
-    queryKey: ["/api/zones"],
-    queryFn: async () => {
-      const response = await fetch(`/api/zones?userId=${userId}`);
-      if (!response.ok) throw new Error("Failed to fetch zones");
       return response.json();
     },
   });
@@ -67,54 +59,9 @@ export default function Home() {
   }, []);
 
   const clearResults = useCallback(() => {
-    setIsochrones([]);
-    setOptimalArea(null);
-    setDistricts([]);
-    setUseIsochrones(false);
-    setFailedTransports([]);
+    setResult(null);
+    setFlat(null);
   }, []);
-
-  const calculateZonesMutation = useMutation({
-    mutationFn: async () => {
-      setIsCalculating(true);
-      const response = await apiRequest("POST", "/api/zones/calculate", { userId });
-      return response.json() as Promise<CalculateResponse>;
-    },
-    onSuccess: (data) => {
-      setIsCalculating(false);
-
-      // Step 3: the visitor got the answer they came for. Which mode produced
-      // it matters — an approximate zone is a weaker result than a real one.
-      track("zone_shown", {
-        mode: data.mode,
-        places: attractionPoints.length,
-        hasArea: data.mode === "isochrone" ? !!data.optimalArea : undefined,
-      });
-
-      if (data.mode === "isochrone") {
-        setUseIsochrones(true);
-        setIsochrones(data.isochrones);
-        setOptimalArea(data.optimalArea);
-        setDistricts(data.districts ?? []);
-        setFailedTransports([]);
-      } else {
-        setUseIsochrones(false);
-        setIsochrones([]);
-        setOptimalArea(null);
-        setDistricts([]);
-        setFailedTransports(data.failedTransports ?? []);
-        queryClient.invalidateQueries({ queryKey: ["/api/zones"] });
-      }
-    },
-    onError: () => {
-      setIsCalculating(false);
-      toast({
-        title: "Ошибка расчёта",
-        description: "Произошла ошибка при расчёте зон. Попробуйте ещё раз.",
-        variant: "destructive",
-      });
-    },
-  });
 
   const deletePointMutation = useMutation({
     mutationFn: async (id: number) => {
@@ -137,23 +84,48 @@ export default function Home() {
     },
   });
 
-  // Auto-calculate whenever the points or transport mode change (debounced).
-  const mutateRef = useRef(calculateZonesMutation.mutate);
-  mutateRef.current = calculateZonesMutation.mutate;
+  // A slow calculation must never overwrite a later edit or reset. Render
+  // only this response, even when the approximate result has zero circles.
   useEffect(() => {
-    if (attractionPoints.length === 0) {
-      clearResults();
-      return;
-    }
-    const timer = setTimeout(() => mutateRef.current(), 500);
-    return () => clearTimeout(timer);
-  }, [attractionPoints, clearResults]);
+    clearResults();
+    setIsCalculating(false);
+    if (!attractionPoints.length) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = setTimeout(async () => {
+      setIsCalculating(true);
+      try {
+        const response = await fetch("/api/zones/calculate", {
+          method: "POST", signal, headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId }),
+        });
+        if (!response.ok) throw new Error("Calculation failed");
+        const data: CalculateResponse = await response.json();
+        if (signal.aborted) return;
+        setResult(data);
+        track("zone_shown", {
+          mode: data.mode, places: attractionPoints.length,
+          hasArea: data.mode === "isochrone" ? !!data.optimalArea : data.zones.length > 0,
+        });
+      } catch {
+        if (!signal.aborted) toast({
+          title: "Не удалось рассчитать зону",
+          description: "Места сохранены. Повторите расчёт чуть позже.",
+          variant: "destructive",
+        });
+      } finally {
+        if (!signal.aborted) setIsCalculating(false);
+      }
+    }, 500);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [attractionPoints, clearResults, userId, attempt]);
 
   const handleMapClick = useCallback((lat: number, lng: number) => {
     setSelectedPoint({ lat, lng });
     // On phones the form lives in a hidden drawer, so tapping the map looked
     // like nothing happened. Open it so the picked address is visible.
-    setIsPanelOpen(true);
+    setIsPanelOpen(window.innerWidth < 1024);
+    setIsPanelCollapsed(false);
   }, []);
 
   const closeOnboarding = useCallback(() => {
@@ -165,7 +137,7 @@ export default function Home() {
     }
   }, []);
 
-  const hasResults = useIsochrones ? isochrones.length > 0 : zones.length > 0;
+  const optimalArea = result?.mode === "isochrone" ? result.optimalArea : null;
 
   return (
     <div className="relative h-[var(--app-h,100dvh)] w-full overflow-hidden">
@@ -223,10 +195,10 @@ export default function Home() {
       {/* Map Container */}
       <MapContainer
         attractionPoints={attractionPoints}
-        zones={useIsochrones ? [] : zones}
-        isochrones={useIsochrones && !optimalArea ? isochrones : []}
-        optimalArea={useIsochrones ? optimalArea : null}
-        selectedPoint={selectedPoint}
+        zones={result?.mode === "circle" ? result.zones : NO_ZONES}
+        isochrones={result?.mode === "isochrone" && !optimalArea ? result.isochrones : NO_AREAS}
+        optimalArea={optimalArea}
+        selectedPoint={selectedPoint ?? flat}
         onMapClick={handleMapClick}
         onDeletePoint={(id) => deletePointMutation.mutate(id)}
         className="absolute inset-0 z-0"
@@ -260,6 +232,7 @@ export default function Home() {
         <div className="flex-1 min-h-0">
           <ControlPanel
             attractionPoints={attractionPoints}
+            onFlatSelected={setFlat}
             selectedPoint={selectedPoint}
             onClearSelectedPoint={() => setSelectedPoint(null)}
             onPointSelected={(lat, lng) => setSelectedPoint({ lat, lng })}
@@ -299,14 +272,21 @@ export default function Home() {
       )}
 
       {/* Result card — hidden while the mobile panel covers the screen */}
-      {hasResults && !isPanelOpen && (
+      {result && !isPanelOpen && (
         <ResultCard
-          hasOptimal={useIsochrones ? !!optimalArea : true}
-          districts={districts}
+          hasOptimal={result.mode === "isochrone" ? !!optimalArea : result.zones.length > 0}
+          districts={result.mode === "isochrone" ? result.districts : []}
           points={attractionPoints}
-          approximate={!useIsochrones}
-          failedTransports={failedTransports}
+          approximate={result.mode === "circle"}
+          failedTransports={result.mode === "circle" ? result.failedTransports : []}
+          onRetry={() => setAttempt((n) => n + 1)}
         />
+      )}
+      {isError && (
+        <Button className="absolute top-20 right-4 z-40" onClick={() =>
+          queryClient.invalidateQueries({queryKey: ["/api/attraction-points"]})}>
+          Загрузить места ещё раз
+        </Button>
       )}
 
       <Onboarding

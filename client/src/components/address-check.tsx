@@ -17,7 +17,7 @@ interface CheckResult {
 }
 
 interface AddressCheckProps {
-  onPointSelected: (lat: number, lng: number) => void;
+  onPointSelected: (point: { lat: number, lng: number } | null) => void;
 }
 
 // Lets the user paste a candidate flat address and see the real door-to-door
@@ -30,10 +30,14 @@ export function AddressCheck({ onPointSelected }: AddressCheckProps) {
   const [isChecking, setIsChecking] = useState(false);
   const [checked, setChecked] = useState<{ name: string; results: CheckResult[] } | null>(null);
   // Don't re-search right after we fill the field from a picked suggestion.
+  const [empty, setEmpty] = useState(false);
+  const [failed, setFailed] = useState(false);
   const skipSearchRef = useRef(false);
 
   // Search as the user types, same behaviour as the add-place form.
   useEffect(() => {
+    setEmpty(false);
+    setIsSearching(false);
     if (skipSearchRef.current) {
       skipSearchRef.current = false;
       return;
@@ -45,25 +49,31 @@ export function AddressCheck({ onPointSelected }: AddressCheckProps) {
       return;
     }
 
+    let active = true;
     setIsSearching(true);
     const timer = setTimeout(async () => {
       try {
-        setSuggestions(await searchAddress(trimmed));
+        const choices = await searchAddress(trimmed);
+        if (active) {
+          setSuggestions(choices);
+          setEmpty(choices.length === 0);
+        }
       } catch {
-        setSuggestions([]);
+        if (active) setSuggestions([]);
       } finally {
-        setIsSearching(false);
+        if (active) setIsSearching(false);
       }
     }, 500);
 
-    return () => clearTimeout(timer);
+    return () => { active = false; clearTimeout(timer); };
   }, [query]);
 
   const check = async (suggestion: GeocodeResult) => {
     skipSearchRef.current = true;
     setSuggestions([]);
     setQuery(suggestion.displayName);
-    onPointSelected(suggestion.latitude, suggestion.longitude);
+    onPointSelected({ lat: suggestion.latitude, lng: suggestion.longitude });
+    setFailed(false);
     setIsChecking(true);
     setChecked(null);
     try {
@@ -77,10 +87,12 @@ export function AddressCheck({ onPointSelected }: AddressCheckProps) {
 
       // Step 4: they are now testing the answer against a real flat, which is
       // the strongest signal short of asking for their contact details.
-      track("address_checked", {
+      if (data.results.some(r => r.minutes !== null)) track("address_checked", {
+        complete: data.results.every(r => r.minutes !== null),
         allWithinLimit: data.results.every((r) => r.withinLimit === true),
       });
     } catch {
+      setFailed(true);
       setChecked(null);
     } finally {
       setIsChecking(false);
@@ -90,17 +102,25 @@ export function AddressCheck({ onPointSelected }: AddressCheckProps) {
   return (
     <div className="space-y-2">
       <div className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-        Проверить адрес
+        Проверить адрес квартиры
       </div>
       <p className="text-xs text-slate-500">
-        Нашли квартиру? Введите её адрес — покажем реальное время до ваших мест.
+        Выберите адрес из списка. Оценка маршрутов может отличаться от расчёта зоны на будний день.
       </p>
 
       <div className="relative">
         <Input
           placeholder="Например: Славянский бульвар"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Адрес квартиры"
+          disabled={isChecking}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setChecked(null);
+            setSuggestions([]);
+            setFailed(false);
+            onPointSelected(null);
+          }}
           autoComplete="off"
         />
         <span className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400">
@@ -135,8 +155,19 @@ export function AddressCheck({ onPointSelected }: AddressCheckProps) {
         </div>
       )}
 
+      {empty && <p role="status" className="text-sm text-slate-600">Нет подсказок. Уточните адрес или вставьте координаты через запятую.</p>}
+      {failed && <p role="alert" className="text-sm text-amber-900">Не удалось проверить квартиру. Выберите адрес ещё раз.</p>}
       {checked && (
         <div className="rounded-lg border border-slate-200 p-3 space-y-1">
+          <p role="status" className="text-sm font-semibold text-slate-900">
+            {checked.results.every(r => r.minutes === null)
+              ? "Не удалось построить маршруты"
+              : checked.results.some(r => r.minutes === null)
+              ? "Часть маршрутов недоступна"
+              : checked.results.every(r => r.withinLimit)
+                ? "Адрес подходит по времени"
+                : "Есть поездки дольше лимита"}
+          </p>
           {checked.results.map((r) => {
             const info = getPointType(r.type);
             const t = TRANSPORT_LABELS[r.transport];
