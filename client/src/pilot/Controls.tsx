@@ -105,7 +105,7 @@ export function SearchBox({
           type="text"
           autoComplete="off"
           maxLength={300}
-          placeholder="Адрес или название места"
+          placeholder="Введите адрес"
           value={text}
           onChange={(e) => change(e.target.value)}
           onFocus={() => setOpen(true)}
@@ -187,7 +187,7 @@ export function SearchBox({
                   ? "Для поиска по адресу нажмите Enter или стрелку."
                   : label === "Адрес жилья"
                     ? "Можно ввести адрес или координаты."
-                    : "Например, работа, учёба или спортзал"}
+                    : "Например, Тверская улица, 13"}
       </small>
       <button className="primary" onClick={onMap}>
         <MapPin size={21} />
@@ -201,11 +201,13 @@ export function Limit({
   minutes,
   onChange,
   name,
+  id,
   disabled = false,
 }: {
   minutes: number;
   onChange: (n: number) => void;
   name: string;
+  id?: string;
   disabled?: boolean;
 }) {
   const [draft, setDraft] = useState(minutes);
@@ -217,12 +219,13 @@ export function Limit({
     <div className="limit">
       <output>до {draft} мин</output>
       <input
+        id={id}
         type="range"
         min={5}
         max={60}
         step={5}
         value={draft}
-        aria-label={"Время в пути · " + name}
+        aria-label={id ? undefined : "Время в пути · " + name}
         aria-valuetext={draft + " минут"}
         disabled={disabled}
         style={{ backgroundSize: ((draft - 5) / 55) * 100 + "% 100%" }}
@@ -289,7 +292,7 @@ export function Editor({
         <span>{address}</span>
         <Pencil size={16} />
       </button>
-      <label htmlFor="point-name">Название</label>
+      <label htmlFor="point-name">Как назвать эту точку?</label>
       <input
         className="name"
         id="point-name"
@@ -317,8 +320,8 @@ export function Editor({
           </button>
         ))}
       </div>
-      <h3>Как добираться?</h3>
-      <div className="modes">
+      <h3 id="transport-question">Как вы хотите добираться?</h3>
+      <div className="modes" role="group" aria-labelledby="transport-question">
         {TRANSPORT_CHOICES.map((t, i) => {
           const Icon = icons[i];
           return (
@@ -335,8 +338,9 @@ export function Editor({
         })}
       </div>
       <div className="time">
-        <h3>Время в пути</h3>
+        <label htmlFor="point-minutes">Сколько времени вы готовы тратить на дорогу до этой точки?</label>
         <Limit
+          id="point-minutes"
           name={p.name}
           minutes={p.travelTimeMinutes}
           onChange={(n) => set({ ...p, travelTimeMinutes: n })}

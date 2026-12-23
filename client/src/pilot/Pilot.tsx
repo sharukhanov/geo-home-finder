@@ -277,7 +277,7 @@ export default function Pilot() {
         Укажите, куда вы регулярно ездите или ходите и сколько времени готовы тратить на дорогу. Мы покажем,
         где искать жильё.
       </p>
-      <SearchBox label="Первая точка притяжения" onSelect={choose} onMap={placing} />
+      <SearchBox label="Адрес первой точки притяжения" onSelect={choose} onMap={placing} />
       <button
         className="text example"
         onClick={() => {
