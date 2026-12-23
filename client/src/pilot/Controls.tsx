@@ -1,0 +1,375 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowRight,
+  MapPin,
+  Search,
+  X,
+  Bus,
+  Car,
+  Footprints,
+  LoaderCircle,
+  Pencil,
+  Trash2,
+} from "lucide-react";
+import { TRANSPORT_CHOICES, POINT_TYPES } from "@/lib/point-types";
+import { reverseGeocode, type GeocodeResult } from "@/lib/map-utils";
+import { suggestions, type Point } from "./model";
+
+export function SearchBox({
+  onSelect,
+  onMap,
+  label,
+  initial = "",
+}: {
+  onSelect: (p: GeocodeResult) => void;
+  onMap: () => void;
+  label: string;
+  initial?: string;
+}) {
+  const [text, setText] = useState(initial);
+  const [open, setOpen] = useState(false);
+  const [results, setResults] = useState<GeocodeResult[]>();
+  const [busy, setBusy] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [failed, setFailed] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const pending = useRef<AbortController>();
+  useEffect(() => () => pending.current?.abort(), []);
+  const nearby = suggestions(text);
+  const options = results ?? nearby;
+  function change(q: string) {
+    pending.current?.abort();
+    setText(q);
+    setOpen(true);
+    setResults(undefined);
+    setBusy(false);
+    setFailed(false);
+    setActive(-1);
+  }
+  async function search() {
+    if (!text.trim()) {
+      field.current?.focus();
+      return;
+    }
+    if (active >= 0 && options[active]) return onSelect(options[active]);
+    if (
+      nearby.length === 1 &&
+      !results &&
+      (nearby[0].displayName.toLowerCase() === text.trim().toLowerCase() ||
+        /^-?\d+(\.\d+)?,\s*-?\d+(\.\d+)?$/.test(text.trim()))
+    )
+      return onSelect(nearby[0]);
+    if (results?.length === 1) return onSelect(results[0]);
+    pending.current?.abort();
+    const ctrl = (pending.current = new AbortController());
+    setBusy(true);
+    setFailed(false);
+    setOpen(true);
+    try {
+      const query = /москв|троицк|коммунарка/i.test(text) ? text : "Москва, " + text;
+      const r = await fetch("/api/geocode/search?submitted=1&q=" + encodeURIComponent(query), {
+        signal: ctrl.signal,
+      });
+      if (!r.ok) throw Error();
+      const items: GeocodeResult[] = await r.json();
+      if (ctrl.signal.aborted) return;
+      const seen = new Set<string>();
+      setResults(
+        [...items, ...nearby].filter((p) => {
+          const key = p.displayName + "|" + p.latitude.toFixed(4) + "|" + p.longitude.toFixed(4);
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        }),
+      );
+    } catch {
+      if (!ctrl.signal.aborted) setFailed(true);
+    } finally {
+      if (!ctrl.signal.aborted) setBusy(false);
+    }
+  }
+  return (
+    <section className="searchbox">
+      <label htmlFor="find-point">{label}</label>
+      <form
+        className="finder"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void search();
+        }}
+      >
+        <Search size={21} />
+        <input
+          ref={field}
+          id="find-point"
+          type="text"
+          autoComplete="off"
+          maxLength={300}
+          placeholder="Адрес или название места"
+          value={text}
+          onChange={(e) => change(e.target.value)}
+          onFocus={() => setOpen(true)}
+          role="combobox"
+          aria-expanded={open && options.length > 0}
+          aria-controls="suggestions"
+          aria-activedescendant={active >= 0 ? "place-" + active : undefined}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              setOpen(false);
+              setActive(-1);
+            }
+            if (options.length && ["ArrowUp", "ArrowDown"].includes(e.key)) {
+              e.preventDefault();
+              setOpen(true);
+              const next =
+                e.key === "ArrowDown"
+                  ? (active + 1) % options.length
+                  : active <= 0
+                    ? options.length - 1
+                    : active - 1;
+              setActive(next);
+              document.getElementById("place-" + next)?.scrollIntoView({ block: "nearest" });
+            }
+          }}
+        />
+        {text && (
+          <>
+            <button
+              type="button"
+              className="icon"
+              aria-label="Очистить"
+              onClick={() => {
+                change("");
+                field.current?.focus();
+              }}
+            >
+              <X size={18} />
+            </button>
+            <button className="submit" disabled={busy} aria-label="Найти адрес">
+              {busy ? <LoaderCircle className="animate-spin" /> : <ArrowRight />}
+            </button>
+          </>
+        )}
+      </form>
+      {open && options.length > 0 && (
+        <div role="listbox" id="suggestions" aria-label="Подсказки">
+          {options.map((p, i) => (
+            <button
+              role="option"
+              aria-selected={active === i}
+              id={"place-" + i}
+              key={i}
+              onClick={() => onSelect(p)}
+            >
+              <MapPin size={16} />
+              <span>
+                {p.displayName}
+                {options.some((o, j) => j !== i && o.displayName === p.displayName) && (
+                  <small>
+                    {p.latitude.toFixed(4)}, {p.longitude.toFixed(4)}
+                  </small>
+                )}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+      <small role="status">
+        {failed
+          ? "Поиск недоступен. Выберите точку на карте."
+          : busy
+            ? "Ищем адрес…"
+            : results?.length === 0
+              ? "Адрес не найден. Уточните запрос или выберите точку на карте."
+              : results
+                ? "Выберите подходящий адрес из списка."
+                : text
+                  ? "Для поиска по адресу нажмите Enter или стрелку."
+                  : label === "Адрес жилья"
+                    ? "Можно ввести адрес или координаты."
+                    : "Например, работа, учёба или спортзал"}
+      </small>
+      <button className="primary" onClick={onMap}>
+        <MapPin size={21} />
+        Выбрать на карте
+      </button>
+    </section>
+  );
+}
+
+export function Limit({
+  minutes,
+  onChange,
+  name,
+  disabled = false,
+}: {
+  minutes: number;
+  onChange: (n: number) => void;
+  name: string;
+  disabled?: boolean;
+}) {
+  const [draft, setDraft] = useState(minutes);
+  useEffect(() => setDraft(minutes), [minutes, disabled]);
+  function commit(value: number) {
+    if (value !== minutes) onChange(value);
+  }
+  return (
+    <div className="limit">
+      <output>до {draft} мин</output>
+      <input
+        type="range"
+        min={5}
+        max={60}
+        step={5}
+        value={draft}
+        aria-label={"Время в пути · " + name}
+        aria-valuetext={draft + " минут"}
+        disabled={disabled}
+        style={{ backgroundSize: ((draft - 5) / 55) * 100 + "% 100%" }}
+        onChange={(e) => setDraft(+e.target.value)}
+        onPointerUp={(e) => commit(+e.currentTarget.value)}
+        onPointerCancel={() => setDraft(minutes)}
+        onKeyUp={(e) => {
+          if (/Arrow|Page|Home|End/.test(e.key)) commit(+e.currentTarget.value);
+        }}
+      />
+    </div>
+  );
+}
+
+export function useAddress(p: GeocodeResult) {
+  const [address, setAddress] = useState(p.displayName);
+  useEffect(() => {
+    let current = true;
+    setAddress(p.displayName);
+    if (/^[-\d.]+, [-\d.]+$/.test(p.displayName)) {
+      reverseGeocode({ lat: p.latitude, lng: p.longitude }).then((value) => {
+        if (current) setAddress(value);
+      });
+    }
+    return () => {
+      current = false;
+    };
+  }, [p]);
+  return address;
+}
+
+export function Editor({
+  point,
+  save,
+  changeAddress,
+  remove,
+  approx,
+  busy,
+}: {
+  point: Point;
+  save: (point: Point) => void;
+  changeAddress: (point: Point) => void;
+  remove: () => void;
+  approx: boolean;
+  busy: boolean;
+}) {
+  const [p, set] = useState(point);
+  const location = { latitude: point.latitude, longitude: point.longitude, displayName: point.address };
+  const fixed = useRef(location);
+  const address = useAddress(fixed.current);
+  const [confirm, setConfirm] = useState(false);
+  const icons = [Bus, Car, Footprints];
+  return (
+    <form
+      className="editor"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (p.name.trim()) save({ ...p, address, name: p.name.trim() });
+      }}
+    >
+      <h2>{p.id ? "Изменить точку" : "Новая точка притяжения"}</h2>
+      <button type="button" className="location" onClick={() => changeAddress(p)}>
+        <MapPin size={18} />
+        <span>{address}</span>
+        <Pencil size={16} />
+      </button>
+      <label htmlFor="point-name">Название</label>
+      <input
+        className="name"
+        id="point-name"
+        required
+        maxLength={80}
+        value={p.name}
+        onChange={(e) => set({ ...p, name: e.target.value })}
+      />
+      <div className="categories">
+        {POINT_TYPES.map((t) => (
+          <button
+            type="button"
+            key={t.value}
+            aria-pressed={p.type === t.value}
+            onClick={() =>
+              set({
+                ...p,
+                type: t.value,
+                name: t.value === "fitness" ? "Спортзал" : t.name,
+                ...(p.id ? {} : { travelTimeMinutes: t.defaultMinutes, arrivalHour: t.defaultArrivalHour }),
+              })
+            }
+          >
+            {t.value === "fitness" ? "Спортзал" : t.name}
+          </button>
+        ))}
+      </div>
+      <h3>Как добираться?</h3>
+      <div className="modes">
+        {TRANSPORT_CHOICES.map((t, i) => {
+          const Icon = icons[i];
+          return (
+            <button
+              type="button"
+              key={t.value}
+              aria-pressed={p.transport === t.value}
+              onClick={() => set({ ...p, transport: t.value })}
+            >
+              <Icon size={20} />
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+      <div className="time">
+        <h3>Время в пути</h3>
+        <Limit
+          name={p.name}
+          minutes={p.travelTimeMinutes}
+          onChange={(n) => set({ ...p, travelTimeMinutes: n })}
+        />
+      </div>
+      {approx ? (
+        <small>Оценка по прямой, без дорог, пробок и расписаний.</small>
+      ) : (
+        <label className="arrival">
+          Прибытие, МСК
+          <select value={p.arrivalHour} onChange={(e) => set({ ...p, arrivalHour: +e.target.value })}>
+            {Array.from({ length: 24 }, (_, i) => (
+              <option value={i} key={i}>
+                {String(i).padStart(2, "0")}:00
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <button className="primary" disabled={!p.name.trim() || busy}>
+        {p.id ? "Сохранить изменения" : "Добавить точку притяжения"}
+      </button>
+      {!!p.id && (
+        <button
+          className="text danger"
+          type="button"
+          disabled={busy}
+          onClick={() => (confirm ? remove() : setConfirm(true))}
+        >
+          <Trash2 size={17} />
+          {confirm ? "Подтвердить удаление" : "Удалить точку"}
+        </button>
+      )}
+    </form>
+  );
+}

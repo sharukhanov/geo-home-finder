@@ -251,6 +251,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use("/api/check-address", expensivePerIpCeiling, expensiveLimiter);
   app.use("/api/feedback", feedbackLimiter);
 
+  app.get("/api/pilot/capabilities", (_req, res) => {
+    res.json({ routing: routingProvider.isAvailable() });
+  });
+
   // Get attraction points for a user
   app.get("/api/attraction-points", async (req, res) => {
     try {
@@ -629,7 +633,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!query.trim()) {
         return res.json([]);
       }
-      const results = await searchAddress(query);
+      const results = await searchAddress(query, 5, req.query.submitted === "1");
       res.json(results);
     } catch (error) {
       console.error("Geocode search failed:", error);

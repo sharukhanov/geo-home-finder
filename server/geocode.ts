@@ -10,6 +10,7 @@ export type { GeocodeResult };
 export async function searchAddress(
   query: string,
   limit = 5,
+  submitted = false,
 ): Promise<GeocodeResult[]> {
   const trimmed = query.trim();
   if (!trimmed) return [];
@@ -17,7 +18,7 @@ export async function searchAddress(
   for (const provider of geocodingProviders) {
     if (!provider.isAvailable()) continue;
     try {
-      const results = await provider.search(trimmed, limit);
+      const results = await provider.search(trimmed, limit, submitted);
       if (results.length > 0) return results;
     } catch (err) {
       console.error(`Geocoder "${provider.name}" search failed:`, err);

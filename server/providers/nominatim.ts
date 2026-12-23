@@ -23,10 +23,10 @@ interface NominatimPlace {
   lon: string;
 }
 
-async function request(path: string, params: Record<string, string>) {
+async function request(path: string, params: Record<string, string>, submitted = false) {
   if (isPublic) {
     // Public Nominatim forbids autocomplete and allows at most 1 request/s.
-    if (path === "/search" || Date.now() < nextRequest) return [];
+    if ((path === "/search" && !submitted) || Date.now() < nextRequest) return [];
     nextRequest = Date.now() + 1000;
   }
   const url = new URL(`${BASE_URL}${path}`);
@@ -54,7 +54,7 @@ export const nominatimProvider: GeocodingProvider = {
     return !isPublic || !USER_AGENT.includes("example.com");
   },
 
-  async search(query: string, limit: number): Promise<GeocodeResult[]> {
+  async search(query: string, limit: number, submitted = false): Promise<GeocodeResult[]> {
     const places = (await request("/search", {
       q: query,
       limit: String(limit),
@@ -62,7 +62,7 @@ export const nominatimProvider: GeocodingProvider = {
       addressdetails: "0",
       viewbox: VIEWBOX,
       bounded: "1",
-    })) as NominatimPlace[];
+    }, submitted)) as NominatimPlace[];
 
     return places.map((place) => ({
       displayName: place.display_name,

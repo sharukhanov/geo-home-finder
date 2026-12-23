@@ -60,7 +60,7 @@ export interface RoutingProvider {
 export interface GeocodingProvider {
   readonly name: string;
   isAvailable(): boolean;
-  search(query: string, limit: number): Promise<GeocodeResult[]>;
+  search(query: string, limit: number, submitted?: boolean): Promise<GeocodeResult[]>;
   reverse(lat: number, lng: number): Promise<GeocodeResult | null>;
   /** Optional: districts inside an area. Not every provider can do this. */
   districtsInPolygon?(area: MultiPolygon): Promise<string[]>;
