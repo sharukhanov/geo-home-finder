@@ -1,0 +1,147 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+import { once } from "node:events";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+
+// No production databases, key, network providers or user locations.
+for (const name of ["DATABASE_URL", "DATA_DIR", "ADMIN_TOKEN", "DGIS_API_KEY", "DGIS_ISOCHRONE_URL"]) {
+  delete process.env[name];
+}
+const { registerRoutes } = await import("../server/routes");
+const { nextWeekdayStartTime } = await import("../server/providers/dgis");
+const { routingProvider } = await import("../server/providers");
+const nativeFetch = globalThis.fetch;
+let server: Server;
+let url: string;
+const userId = "pilot-test";
+const point = {
+  userId, type: "work", name: "Офис", address: "Тест",
+  latitude: 55.75, longitude: 37.6, travelTimeMinutes: 40,
+  transport: "driving", arrivalHour: 9,
+};
+const calls: any[] = [];
+let rejectAt = 0;
+let width = 0.1;
+before(async () => {
+  const app = express();
+  app.set("trust proxy", 1);
+  app.use(express.json());
+  server = await registerRoutes(app);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  globalThis.fetch = async (input, init) => {
+    const target = new URL(String(input));
+    if (target.host === "catalog.api.2gis.com") {
+      return Response.json({ result: { items: [{ name: "Тест", point: {lat: 55, lon: 37} }] } });
+    }
+    const body = JSON.parse(String(init?.body));
+    if (target.pathname.includes("public_transport")) return Response.json([{total_duration: 1200}]);
+    if (target.pathname.includes("/routing/")) return Response.json({result: [{total_duration: 2401}]});
+    assert.equal(target.pathname, "/isochrone/2.0.0");
+    calls.push(body);
+    const x = body.start.lon;
+    if (rejectAt === x) return new Response("denied", { status: 403 });
+    return Response.json({isochrones: [{geometry:
+      `POLYGON((${x} 55,${x+width} 55,${x+width} 56,${x} 56,${x} 55))`}]});
+  };
+});
+after(() => {
+  globalThis.fetch = nativeFetch;
+  server?.close();
+});
+
+async function request(path: string, method = "GET", data?: object, status = 200) {
+  const res = await nativeFetch(url + "/api/" + path, {
+    method, headers: {"Content-Type":"application/json"},
+    body: data ? JSON.stringify(data) : undefined,
+  });
+  assert.equal(res.status, status, path);
+  return status === 204 ? null : res.json();
+}
+const add = (extra = {}) => request("attraction-points", "POST", {...point, ...extra}, 201);
+const reset = () => request("reset", "POST", {userId}, 204);
+const calculate = () => request("zones/calculate", "POST", {userId});
+
+test("Будний день, граница суток МСК и выезд за 40 минут до 9:00", () => {
+  assert.equal(nextWeekdayStartTime(9,2400,new Date("2026-12-25T10:00:00Z")), "2026-12-28T05:20:00Z");
+  assert.equal(nextWeekdayStartTime(9,2400,new Date("2026-12-23T22:00:00Z")), "2026-12-25T05:20:00Z");
+});
+test("Пустой список, валидация, добавление, правка, удаление и сброс", async () => {
+  await request("zones/calculate","POST",{userId},400);
+  await request("attraction-points","POST",{...point, travelTimeMinutes:61},400);
+  await request("attraction-points","POST",{...point,longitude:181},400);
+  const a = await add({longitude:131.9});
+  assert.equal((await request("attraction-points?userId=pilot-test")).length,1);
+  const path = "attraction-points/" + a.id;
+  await request(path, "PATCH", {userId,latitude:100},400);
+  await request(path, "PATCH", {userId:"other",type:"study"},404);
+  const edited = await request(path,"PATCH",{userId,travelTimeMinutes:60});
+  assert.equal(edited.transport,"driving");
+  assert.equal(edited.travelTimeMinutes,60);
+  await request(path+"?userId=other","DELETE",undefined,404);
+  await request(path+"?userId=pilot-test","DELETE",undefined,204);
+  await add();
+  await reset();
+  assert.deepEqual(await request("attraction-points?userId=pilot-test"),[]);
+});
+test("Без ключа видны круги, между разными городами пересечения нет",async () => {
+  await add();
+  const first = await calculate();
+  assert.equal(first.mode,"circle");
+  assert.ok(first.zones.length);
+  await add({latitude:59.94,longitude:30.3});
+  assert.deepEqual((await calculate()).zones,[]);
+  await reset();
+});
+test("К месту, а не от него. Пересечение, разрыв, частичный отказ и восстановление",async () => {
+  process.env.DGIS_API_KEY = "stub";
+  await add();
+  await add({longitude:37.65,transport:"public_transport"});
+  const result = await calculate();
+  assert.equal(result.mode,"isochrone");
+  assert.equal(result.isochrones.length,2);
+  assert.ok(result.optimalArea);
+  assert.equal(Math.min(...result.optimalArea.coordinates[0][0].map((p:number[])=>p[0])),37.65);
+  assert.deepEqual(calls.map(c=>c.reverse),[true,true]);
+  assert.deepEqual(calls[0].durations,[2400]);
+  assert.equal(calls[0].start.lon,37.6);
+  assert.equal(calls[0].start_time.slice(-9),"05:20:00Z");
+  width = 0.01;
+  assert.equal((await calculate()).optimalArea,null);
+  rejectAt = 37.65;
+  const failed = await calculate();
+  assert.equal(failed.mode,"circle");
+  assert.deepEqual(failed.failedTransports,["public_transport"]);
+  rejectAt = 0;
+  assert.equal((await calculate()).mode,"isochrone");
+  await reset();
+});
+test("Объединяются только одновременные запросы, готовые ответы не хранятся",async () => {
+  process.env.DGIS_API_KEY = "stub";
+  const req = {lat:55,lng:37,durationSec:1800,arrivalHour:9,transport:"walking" as const};
+  const start = calls.length;
+  await Promise.all([routingProvider.isochrone(req),routingProvider.isochrone(req)]);
+  assert.equal(calls.length-start,1);
+  await routingProvider.isochrone(req);
+  assert.equal(calls.length-start,2);
+});
+test("Адрес квартиры, превышение лимита на секунду и поиск", async()=>{
+  process.env.DGIS_API_KEY = "stub";
+  await add();
+  await add({transport:"public_transport"});
+  await request("check-address","POST",{userId,lat:91,lng:37},400);
+  const {results} = await request("check-address","POST",{userId,lat:55,lng:37});
+  assert.deepEqual(results.map((r:any)=>r.withinLimit),[false,true]);
+  assert.equal((await request("geocode/search?q=test"))[0].displayName,"Тест");
+  assert.equal((await request("geocode/reverse?lat=55&lng=37")).latitude,55);
+  await reset();
+});
+test("Отзывы, события и закрытые служебные страницы",async()=>{
+  const {id} = await request("feedback","POST",{userId,rating:"like"},201);
+  await request("feedback/"+id,"PATCH",{userId,comment:"Спасибо"},204);
+  await request("events","POST",{userId,name:"zone_shown"},204);
+  for (const path of ["feedback","stats","diag"]) await request(path,"GET",undefined,404);
+});

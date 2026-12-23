@@ -47,7 +47,7 @@ export function EditPointDialog({ point, onClose }: EditPointDialogProps) {
     if (!point) return;
     setType(point.type);
     setTransport(point.transport);
-    setMinutes([point.travelTimeMinutes]);
+    setMinutes([Math.min(point.travelTimeMinutes, 60)]);
     setArrivalHour(point.arrivalHour);
   }, [point]);
 
@@ -134,22 +134,23 @@ export function EditPointDialog({ point, onClose }: EditPointDialogProps) {
             </div>
 
             <div className="space-y-2">
+              {point.travelTimeMinutes > 60 && <p className="text-sm text-amber-800">Прежний лимит {point.travelTimeMinutes} мин превышает доступный максимум. При сохранении будет установлен новый лимит.</p>}
               <Label>Максимальное время в пути: {minutes[0]} мин</Label>
               <Slider
                 value={minutes}
                 onValueChange={setMinutes}
-                max={120}
+                max={60}
                 min={10}
                 step={5}
               />
               <div className="flex justify-between text-xs text-slate-500">
                 <span>10 мин</span>
-                <span>2 часа</span>
+                <span>60 мин</span>
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label>Во сколько обычно здесь бываете</Label>
+              <Label>К какому часу нужно приехать (МСК)</Label>
               <Select
                 value={String(arrivalHour)}
                 onValueChange={(v) => setArrivalHour(parseInt(v, 10))}

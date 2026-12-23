@@ -1,7 +1,7 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage-instance";
-import { insertAttractionPointSchema, insertZoneSchema } from "@shared/schema";
+import { insertAttractionPointSchema } from "@shared/schema";
 import { searchAddress, reverseGeocode, findDistrictsInPolygon } from "./geocode";
 import { computeOptimalArea } from "./isochrone";
 import { routingProvider } from "./providers";
@@ -30,30 +30,17 @@ function calculateDistance(point1: { lat: number; lng: number }, point2: { lat: 
 function calculateOptimalLivingAreas(points: any[]) {
   if (points.length === 0) return [];
   
-  // Check if points are too far apart (rough check)
-  if (points.length >= 2) {
-    const distances = [];
-    for (let i = 0; i < points.length - 1; i++) {
-      for (let j = i + 1; j < points.length; j++) {
-        const dist = calculateDistance(
-          { lat: points[i].latitude, lng: points[i].longitude },
-          { lat: points[j].latitude, lng: points[j].longitude }
-        );
-        distances.push(dist);
-      }
-    }
-    const maxDistance = Math.max(...distances);
-    const avgTravelTime = points.reduce((sum, p) => sum + p.travelTimeMinutes, 0) / points.length;
-    
-    // If the farthest points are more than 3x the average allowed travel distance
-    const maxAllowedDistance = avgTravelTime * 300 * 3; // 300m/min * 3 for margin
-    if (maxDistance > maxAllowedDistance) {
-      console.warn(
-        `Points too far apart: ${(maxDistance / 1000).toFixed(1)}km vs allowed ${(maxAllowedDistance / 1000).toFixed(1)}km`,
-      );
+  // An overlap cannot exist if two straight-line travel radii don't meet.
+  // Stop before scanning a grid spanning two distant cities.
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    for (const b of points.slice(i + 1)) {
+      if (calculateDistance({ lat: a.latitude, lng: a.longitude },
+          { lat: b.latitude, lng: b.longitude }) >
+          (a.travelTimeMinutes + b.travelTimeMinutes) * 300) return [];
     }
   }
-  
+
   const optimalAreas: Array<{
     lat: number;
     lng: number;
@@ -72,7 +59,7 @@ function calculateOptimalLivingAreas(points: any[]) {
     west: Math.min(...longitudes) - 0.05,
   };
 
-  const gridSize = 0.005; // ~500m between grid points
+  const gridSize = Math.max(0.005, (bounds.north - bounds.south) / 160, (bounds.east - bounds.west) / 160);
   
   // Analyze each point in the grid
   for (let lat = bounds.south; lat <= bounds.north; lat += gridSize) {
@@ -313,16 +300,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Attraction point not found" });
       }
 
-      const patchSchema = z.object({
-        type: z.string().min(1).optional(),
-        name: z.string().min(1).optional(),
-        address: z.string().min(1).optional(),
-        latitude: z.number().optional(),
-        longitude: z.number().optional(),
-        travelTimeMinutes: z.number().int().min(5).max(180).optional(),
-        arrivalHour: z.number().int().min(0).max(23).optional(),
-        transport: z.enum(["public_transport", "driving", "walking"]).optional(),
-      });
+      const patchSchema = insertAttractionPointSchema.omit({ userId: true }).partial();
       const patch = patchSchema.parse(req.body);
 
       const updated = await storage.updateAttractionPoint(id, patch);
@@ -418,11 +396,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             });
           }
           failedTransports = Array.from(new Set(result.failures.map((f) => f.transport)));
-          console.warn(
-            "Isochrone unavailable for " +
-              result.failures.map((f) => `${f.name} (${f.transport})`).join(", ") +
-              "; falling back to approximate mode",
-          );
+          console.warn("Isochrone unavailable for", failedTransports);
         } catch (err) {
           console.error("Isochrone error; falling back to approximate mode:", err);
         }
@@ -616,13 +590,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/check-address", async (req, res) => {
     try {
       const userId = req.body.userId || "default-user";
-      const lat = parseFloat(req.body.lat);
-      const lng = parseFloat(req.body.lng);
-      if (Number.isNaN(lat) || Number.isNaN(lng)) {
+      const { lat, lng } = req.body;
+      if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) {
         return res.status(400).json({ message: "Invalid coordinates" });
       }
 
       const points = await storage.getAttractionPoints(userId);
+      if (!points.length) return res.status(400).json({ message: "Добавьте место" });
       const results = await Promise.all(
         points.map(async (point) => {
           const minutes = await travelTimeMinutes(
@@ -651,7 +625,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Forward geocoding: search an address string for coordinate candidates
   app.get("/api/geocode/search", async (req, res) => {
     try {
-      const query = (req.query.q as string) || "";
+      const query = typeof req.query.q === "string" ? req.query.q.slice(0, 500) : "";
       if (!query.trim()) {
         return res.json([]);
       }
@@ -668,7 +642,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const lat = parseFloat(req.query.lat as string);
       const lng = parseFloat(req.query.lng as string);
-      if (Number.isNaN(lat) || Number.isNaN(lng)) {
+      if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) {
         return res.status(400).json({ message: "Invalid coordinates" });
       }
       const result = await reverseGeocode(lat, lng);

@@ -6,6 +6,8 @@ import type { GeocodeResult, GeocodingProvider } from "./types";
 const BASE_URL = process.env.GEOCODER_BASE_URL ?? "https://nominatim.openstreetmap.org";
 
 // Nominatim asks every application to identify itself with a real contact.
+const isPublic = new URL(BASE_URL).hostname === "nominatim.openstreetmap.org";
+let nextRequest = 0;
 const USER_AGENT =
   process.env.GEOCODER_USER_AGENT ??
   "Fatera/1.0 (housing-optimizer; contact: example@example.com)";
@@ -22,6 +24,11 @@ interface NominatimPlace {
 }
 
 async function request(path: string, params: Record<string, string>) {
+  if (isPublic) {
+    // Public Nominatim forbids autocomplete and allows at most 1 request/s.
+    if (path === "/search" || Date.now() < nextRequest) return [];
+    nextRequest = Date.now() + 1000;
+  }
   const url = new URL(`${BASE_URL}${path}`);
   url.searchParams.set("format", "jsonv2");
   url.searchParams.set("accept-language", LANGUAGE);
@@ -44,7 +51,7 @@ export const nominatimProvider: GeocodingProvider = {
   name: "nominatim",
 
   isAvailable() {
-    return true; // no key required
+    return !isPublic || !USER_AGENT.includes("example.com");
   },
 
   async search(query: string, limit: number): Promise<GeocodeResult[]> {

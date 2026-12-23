@@ -36,9 +36,9 @@ export async function searchAddress(query: string): Promise<GeocodeResult[]> {
   // Allow pasting raw "lat, lng" coordinates as a shortcut.
   if (trimmed.includes(",") && trimmed.split(",").length === 2) {
     const [latStr, lngStr] = trimmed.split(",");
-    const lat = parseFloat(latStr.trim());
-    const lng = parseFloat(lngStr.trim());
-    if (!isNaN(lat) && !isNaN(lng)) {
+    const lat = Number(latStr.trim());
+    const lng = Number(lngStr.trim());
+    if (latStr.trim() && lngStr.trim() && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
       return [{ displayName: `${lat.toFixed(4)}, ${lng.toFixed(4)}`, latitude: lat, longitude: lng }];
     }
   }

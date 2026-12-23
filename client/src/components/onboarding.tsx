@@ -7,20 +7,10 @@ interface OnboardingProps {
   onShowMethodology: () => void;
 }
 
-// Three lines, not three paragraphs. The picture above carries the idea; these
-// only say what the visitor has to do to get one of their own.
 const STEPS = [
-  { emoji: "📍", text: "Отметьте места, куда планируете добираться" },
-  {
-    emoji: "🚇",
-    text: "Скажите, как планируете добираться (общественный транспорт, пешком "
-      + "или на личном авто) и сколько времени готовы тратить на дорогу",
-  },
-  {
-    emoji: "🟢",
-    text: "Получите область, откуда успеваете во все выбранные места исходя "
-      + "из ваших предпочтений по времени",
-  },
+  "Отметьте работу, учёбу или другие важные места.",
+  "Для каждого выберите транспорт и время в пути.",
+  "Проверьте адрес квартиры из объявления.",
 ];
 
 /**
@@ -36,7 +26,7 @@ export function Onboarding({ open, onClose, onShowMethodology }: OnboardingProps
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       {/* The buttons sit outside the scrolling area so they are always on
           screen. Letting the whole dialog scroll instead meant that on a short
-          screen the picture pushed "Понятно, начать" below the fold, and a
+          screen the picture pushed "Перейти к карте" below the fold, and a
           dialog that scrolls does not look like one that scrolls. */}
       <DialogContent className="max-w-lg p-0 max-h-[90vh] overflow-hidden flex flex-col gap-0">
         <div className="overflow-y-auto">
@@ -57,23 +47,18 @@ export function Onboarding({ open, onClose, onShowMethodology }: OnboardingProps
           {/* The heading doubles as the dialog's accessible name, so screen
               readers announce what just opened instead of "dialog". */}
           <DialogTitle className="text-xl font-bold text-slate-900">
-            Зелёное — районы, откуда вы везде успеваете
+            Где жить, чтобы меньше ездить?
           </DialogTitle>
           <p className="text-sm text-slate-600 mt-2">
-            Здесь человек работает в Сити, учится в МГУ и ездит на метро.
-            Зелёным — откуда он доедет и туда, и туда{"\u00A0"}за 40 минут.
-            Там ему и стоит искать жильё.
+            В этом примере до офиса в Москва-Сити и до МГУ нужно добираться за 40 минут. Зелёным отмечены места, которые подходят для обеих поездок.
           </p>
         </div>
 
         <div className="px-6 pt-4 space-y-2">
           {STEPS.map((step, i) => (
-            <div key={step.text} className="flex items-start gap-3 text-sm">
-              <div className="text-xl flex-none">{step.emoji}</div>
-              <div className="text-slate-700">
-                <span className="text-slate-400 tabular-nums">{i + 1}.</span>{" "}
-                {step.text}
-              </div>
+            <div key={step} className="flex items-center gap-3 text-sm text-slate-700">
+              <span className="grid place-items-center h-6 w-6 rounded-full bg-emerald-50 text-emerald-800 font-semibold flex-none">{i + 1}</span>
+              {step}
             </div>
           ))}
           </div>
@@ -81,15 +66,15 @@ export function Onboarding({ open, onClose, onShowMethodology }: OnboardingProps
         </div>
 
         <div className="p-6 pt-4 space-y-2 border-t border-slate-100 bg-white">
-          <Button className="w-full" size="lg" onClick={onClose}>
-            Понятно, начать
+          <Button className="w-full rounded-xl bg-emerald-700 hover:bg-emerald-800" size="lg" onClick={onClose}>
+            Перейти к карте
           </Button>
           <Button
             variant="ghost"
             className="w-full text-slate-500"
             onClick={onShowMethodology}
           >
-            Как всё это считается?
+            Как рассчитывается зона
           </Button>
         </div>
       </DialogContent>

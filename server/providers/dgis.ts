@@ -62,13 +62,16 @@ function toMultiPolygon(geom: Geometry | null): MultiPolygon | null {
 
 // RFC 3339 UTC timestamp for the next weekday at the given Moscow hour, so
 // 2GIS uses typical rush-hour traffic instead of the current moment.
-function nextWeekdayStartTime(hourMsk: number): string {
-  const d = new Date();
+export function nextWeekdayStartTime(hourMsk: number, durationSec: number, now = new Date()): string {
+  // Choose the next working day in Moscow even around midnight. start_time
+  // is a departure estimate, so allow the full travel budget before arrival.
+  const d = new Date(now.getTime() + 3 * 3600_000);
   d.setUTCDate(d.getUTCDate() + 1);
   while (d.getUTCDay() === 0 || d.getUTCDay() === 6) {
     d.setUTCDate(d.getUTCDate() + 1);
   }
   d.setUTCHours(hourMsk - 3, 0, 0, 0); // Moscow is UTC+3
+  d.setUTCSeconds(-durationSec);
   return d.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
@@ -82,11 +85,7 @@ const REQUEST_TIMEOUT_MS = 12_000;
 // the service into approximate mode, so this one gets its own, longer budget.
 const ISOCHRONE_TIMEOUT_MS = Number(process.env.DGIS_ISOCHRONE_TIMEOUT_MS ?? 25_000);
 
-/**
- * Keeps the upstream's own words. The normal path only needs "did it work",
- * but the diagnostic page needs to show exactly what 2GIS said — "no route
- * found here" and "your key expired" look identical once both are null.
- */
+// Return HTTP status to diagnostics without echoing provider response bodies.
 async function postJsonDetailed(
   url: string,
   body: unknown,
@@ -120,9 +119,9 @@ async function postJsonDetailed(
   }
 
   if (!response.ok) {
-    const text = await response.text().catch(() => "");
-    console.error(`2GIS HTTP ${response.status} (${url}): ${text.slice(0, 200)}`);
-    return { data: null, error: `HTTP ${response.status}: ${text.slice(0, 300)}` };
+    await response.body?.cancel();
+    console.error(`2GIS HTTP ${response.status} (${url})`);
+    return { data: null, error: `HTTP ${response.status}` };
   }
   return { data: await response.json(), error: null };
 }
@@ -204,24 +203,16 @@ export const dgisProvider: RoutingProvider & GeocodingProvider = {
   },
 
   async isochrone({ lat, lng, durationSec, transport, arrivalHour }: IsochroneRequest) {
-    // 2GIS documents a 3600s ceiling per isochrone. We still send longer
-    // durations (the cap can be raised per account), but log it so a failed
-    // long-commute zone is easy to explain.
-    if (durationSec > MAX_ISOCHRONE_SEC) {
-      console.warn(
-        `Isochrone duration ${durationSec}s exceeds the documented 2GIS limit ` +
-          `of ${MAX_ISOCHRONE_SEC}s — the request may be rejected.`,
-      );
-    }
-
+    // Older saved points can exceed the standard limit. Never silently shorten a trip.
+    if (durationSec > MAX_ISOCHRONE_SEC) return null;
     const data = await postJson(
       ISOCHRONE_URL,
       {
         start: { lat, lon: lng },
         durations: [durationSec],
         transport,
-        reverse: false,
-        start_time: nextWeekdayStartTime(arrivalHour),
+        reverse: true,
+        start_time: nextWeekdayStartTime(arrivalHour, durationSec),
       },
       ISOCHRONE_TIMEOUT_MS,
     );
@@ -254,8 +245,8 @@ export const dgisProvider: RoutingProvider & GeocodingProvider = {
           start: { lat: point.lat, lon: point.lng },
           durations: [1800],
           transport,
-          reverse: false,
-          start_time: nextWeekdayStartTime(9),
+          reverse: true,
+          start_time: nextWeekdayStartTime(9, 1800),
         },
         ISOCHRONE_TIMEOUT_MS,
       );
@@ -283,7 +274,7 @@ export const dgisProvider: RoutingProvider & GeocodingProvider = {
       const durations = routes
         .map((r) => r?.total_duration)
         .filter((d): d is number => typeof d === "number");
-      return durations.length > 0 ? Math.round(Math.min(...durations) / 60) : null;
+      return durations.length > 0 ? Math.ceil(Math.min(...durations) / 60) : null;
     }
 
     const data = await postJson(ROUTING_URL, {
@@ -299,7 +290,7 @@ export const dgisProvider: RoutingProvider & GeocodingProvider = {
     if (!data) return null;
 
     const duration = data.result?.[0]?.total_duration;
-    return typeof duration === "number" ? Math.round(duration / 60) : null;
+    return typeof duration === "number" ? Math.ceil(duration / 60) : null;
   },
 
   async search(query: string, limit: number) {
