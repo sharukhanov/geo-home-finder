@@ -2,24 +2,24 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
-  BadgeCheck,
+  Bus,
+  Car,
+  Footprints,
+  Scan,
   ChevronDown,
   ChevronUp,
   CircleHelp,
-  CirclePlay,
-  House,
   Layers,
   MapPin,
   Pencil,
   Plus,
-  RotateCcw,
   Search,
   X,
 } from "lucide-react";
 import { getUserId } from "@/lib/user-id";
 import { apiRequest } from "@/lib/queryClient";
 import { track, trackOnce } from "@/lib/track";
-import { TRANSPORT_LABELS } from "@/lib/point-types";
+import { TRANSPORT_CHOICES } from "@/lib/point-types";
 import type { GeocodeResult } from "@/lib/map-utils";
 import type { CalculateResponse } from "@/lib/geo-types";
 import { FeedbackWidget } from "@/components/feedback-widget";
@@ -36,7 +36,7 @@ import {
 } from "./model";
 import { Editor, Limit, SearchBox, useAddress } from "./Controls";
 import CityMap from "./CityMap";
-import { Skyline } from "./Skyline";
+
 import "./pilot.css";
 
 type View =
@@ -51,6 +51,11 @@ const cities: Record<string, [number, number]> = {
   Троицк: [55.4852, 37.3055],
 };
 const coords = (p: Point) => ({ displayName: p.address, latitude: p.latitude, longitude: p.longitude });
+const transportIcons: Record<string, typeof Car> = {
+  driving: Car,
+  public_transport: Bus,
+  walking: Footprints,
+};
 const origin: View = { kind: "start" };
 
 async function json<T>(url: string, signal: AbortSignal, body?: object): Promise<T> {
@@ -110,30 +115,20 @@ function Check({
         ) : (
           <>
             <h3>
-              {approx ? "По прямой" : "В пределах лимита"} · {good} из {points.length}
+              В пределах лимита {good} из {points.length}
             </h3>
             {rows.map(({ p, n }) => (
               <div key={p.id} className="journey">
                 <b>{p.name}</b>
                 <span className={n === null || n > p.travelTimeMinutes ? "warn" : "mint"}>
-                  {n === null
-                    ? "Нет данных"
-                    : (n <= p.travelTimeMinutes ? "✓ " : "+ " + (n - p.travelTimeMinutes) + " мин · ") +
-                      n +
-                      " из " +
-                      p.travelTimeMinutes +
-                      " мин"}
+                  {n === null ? "Нет данных" : n + " из " + p.travelTimeMinutes + " мин"}
                 </span>
               </div>
             ))}
           </>
         )}
       </div>
-      <small>
-        {approx
-          ? "Условная оценка без учёта дорог. Реальный путь может быть дольше."
-          : "Оценка маршрутов без привязки к выбранному часу."}
-      </small>
+      <small>{approx ? "Время по прямой без учёта дорог." : "Без привязки к выбранному часу."}</small>
       <button className="primary" onClick={restart}>
         Проверить другой адрес
       </button>
@@ -157,7 +152,21 @@ export default function Pilot() {
     retry: false,
     queryFn: ({ signal }) => json<{ routing: boolean }>("/api/pilot/capabilities", signal),
   });
-  const [demo, setDemo] = useState<Point[] | null>(null);
+  const [demo, setDemo] = useState<Point[] | null>(() =>
+    new URLSearchParams(location.search).get("example") === "1" ? examples : null,
+  );
+  const [expanded, setExpanded] = useState(false);
+  function exampleMode(enabled: boolean) {
+    const url = new URL(location.href);
+    if (enabled) url.searchParams.set("example", "1");
+    else url.searchParams.delete("example");
+    history.replaceState(history.state, "", url);
+    setDemo(enabled ? examples : null);
+    setExpanded(false);
+    setFocusArea(false);
+    setCity("Москва");
+    go(origin);
+  }
   const [city, setCity] = useState("Москва");
   const [view, setView] = useState<View>(origin);
   const [picking, setPicking] = useState(false);
@@ -256,8 +265,10 @@ export default function Pilot() {
         next = id ? points.map((p) => (p.id === id ? result : p)) : [...points, result];
         if (!demo && !id) track("place_added", { places: next.length });
       } else return;
-      if (demo) setDemo(next.length ? next : null);
-      else client.setQueryData(key, next);
+      if (demo) {
+        if (next.length) setDemo(next);
+        else exampleMode(false);
+      } else client.setQueryData(key, next);
       go(origin);
     } catch {
       setError("Не удалось сохранить изменения. Проверьте соединение и повторите попытку.");
@@ -272,7 +283,6 @@ export default function Pilot() {
   const canCompare = points.length > 1 && !!result?.optimalArea;
   const showContours = points.length > 1 && (!canCompare || !focusArea);
   const limiting = approx && canCompare ? containedPoint(points) : undefined;
-  const other = limiting && points.length === 2 ? points.find((p) => p.id !== limiting.id) : undefined;
   useEffect(() => setFocusArea(false), [points.length]);
   const status = area.isError
     ? "Расчёт недоступен"
@@ -286,120 +296,103 @@ export default function Pilot() {
   const collapsed = folded || picking;
   const intro = (
     <>
-      <Skyline />
       <h1>{zoneTitle}</h1>
       <p>
-        Укажите, куда вы регулярно ездите или ходите и сколько времени готовы тратить на дорогу. Мы покажем,
-        где искать жильё.
+        Укажите, куда вам нужно добираться и сколько времени вы готовы тратить на дорогу. Мы покажем, где
+        искать жильё.
       </p>
       <SearchBox label="Адрес первой точки притяжения" onSelect={choose} onMap={placing} />
-      <button
-        className="text example"
-        onClick={() => {
-          setCity("Москва");
-          setDemo(examples);
-          go(origin);
-        }}
-      >
-        <CirclePlay />
+      <button className="text example" onClick={() => exampleMode(true)}>
         Посмотреть пример
       </button>
     </>
   );
   const list = (
     <>
-      {demo && (
-        <div className="demo">
-          <span>Пример</span>
-          <button
-            onClick={() => {
-              setDemo(null);
-              go(origin);
-            }}
-          >
-            Выйти из примера <X size={16} />
-          </button>
-        </div>
+      <div className="list-heading">
+        <h1>Точки притяжения</h1>
+        <button
+          className="quick-add"
+          aria-label="Добавить точку притяжения"
+          onClick={() => go({ kind: "add" })}
+        >
+          <Plus size={19} />
+          Добавить
+        </button>
+      </div>
+      {(expanded ? points : points.slice(0, 4)).map((p, i) => {
+        const Transport = transportIcons[p.transport] || Bus;
+        return (
+          <section className="point-row" key={p.id}>
+            <button
+              className="edit-point"
+              onClick={() => go({ kind: "edit", point: p })}
+              aria-label={"Изменить точку " + p.name}
+            >
+              <b style={{ background: pointColor(i) }}>{i + 1}</b>
+              <span>
+                <strong>{p.name}</strong>
+                <span className="address" title={p.address}>
+                  {p.address}
+                </span>
+              </span>
+              <Pencil size={16} />
+            </button>
+            <div className="conditions">
+              <div
+                className="transport"
+                title={approx ? "Радиус по прямой — " + distanceLabel(p) : undefined}
+              >
+                <Transport size={17} />
+                <select
+                  aria-label={"Как вы хотите добираться до точки «" + p.name + "»"}
+                  value={p.transport}
+                  disabled={busy}
+                  onChange={(e) => change("save", { ...p, transport: e.target.value })}
+                >
+                  {TRANSPORT_CHOICES.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={14} />
+              </div>
+              {!approx && <span className="arrival-time">к {String(p.arrivalHour).padStart(2, "0")}:00</span>}
+              <Limit
+                disabled={busy}
+                minutes={p.travelTimeMinutes}
+                name={p.name}
+                onChange={(n) => change("save", { ...p, travelTimeMinutes: n })}
+              />
+            </div>
+          </section>
+        );
+      })}
+      {points.length > 4 && (
+        <button className="text" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Свернуть список" : "Показать ещё " + (points.length - 4)}
+        </button>
       )}
-      <h2>Где вам удобно жить?</h2>
-      <h3>Точки притяжения</h3>
-      {points.map((p, i) => (
-        <div className="point-row" key={p.id}>
-          <button
-            className="edit-point"
-            onClick={() => go({ kind: "edit", point: p })}
-            aria-label={"Изменить точку " + p.name}
-          >
-            <b style={showContours ? { borderColor: pointColor(i), color: pointColor(i) } : undefined}>
-              {i + 1}
-            </b>
-            <span>{p.name}</span>
-            <Pencil size={14} />
-          </button>
-          <div className="address" title={p.address}>
-            <small>{p.address}</small>
-            <small>
-              {TRANSPORT_LABELS[p.transport]?.label}
-              {approx && " · " + distanceLabel(p)}
-              {!approx && " · к " + String(p.arrivalHour).padStart(2, "0") + ":00"}
-            </small>
-          </div>
-          <Limit
-            disabled={busy}
-            minutes={p.travelTimeMinutes}
-            name={p.name}
-            onChange={(n) => change("save", { ...p, travelTimeMinutes: n })}
-          />
-        </div>
-      ))}
-      <button className="outline" onClick={() => go({ kind: "add" })}>
+      {limiting && (
+        <p className="explain">
+          Зона «{limiting.name}» целиком входит в {points.length === 2 ? "другую зону" : "остальные зоны"}.
+        </p>
+      )}
+      {!!result?.districts?.length && <p className="explain">{result.districts.join(", ")}</p>}
+      {area.isError && (
+        <button className="text" onClick={() => setRetry((r) => r + 1)}>
+          Повторить расчёт
+        </button>
+      )}
+      <button className="primary add-point" onClick={() => go({ kind: "add" })}>
         <Plus size={19} />
         Добавить точку притяжения
       </button>
-      <section className="summary" aria-live="polite">
-        <h3>
-          {result?.optimalArea && <BadgeCheck size={23} />}
-          {status}
-        </h3>
-        {result?.optimalArea && (
-          <p>
-            {limiting ? (
-              other ? (
-                <>
-                  Зона «{limiting.name}» целиком внутри зоны «{other.name}». Поэтому зелёная область совпадает
-                  с зоной «{limiting.name}».
-                </>
-              ) : (
-                <>Зона «{limiting.name}» целиком входит во все остальные зоны. Она и выделена зелёным.</>
-              )
-            ) : points.length === 1 ? (
-              "Зелёным показана зона для первой точки. Добавьте ещё одну, чтобы сравнить условия."
-            ) : (
-              "Зелёным выделена территория, которая подходит по времени для всех точек."
-            )}
-          </p>
-        )}
-        {approx && <small>Оценка по прямой. Радиусы условные, без учёта дорог и расписаний.</small>}
-        {result && !result.optimalArea && (
-          <p>Попробуйте увеличить время в пути или изменить способ передвижения.</p>
-        )}
-        {canCompare && (
-          <button className="outline" onClick={() => setFocusArea((v) => !v)}>
-            <Layers size={18} />
-            {showContours ? "Приблизить результат" : "Показать зоны всех точек"}
-          </button>
-        )}
-        {!!result?.districts?.length && <p>{result.districts.join(" · ")}</p>}
-        {area.isError && (
-          <button className="outline" onClick={() => setRetry((r) => r + 1)}>
-            Повторить расчёт
-          </button>
-        )}
-        <button className="text" onClick={() => go({ kind: "check" })}>
-          <Search size={19} />
-          Проверить конкретный адрес
-        </button>
-      </section>
+      <button className="text" onClick={() => go({ kind: "check" })}>
+        <Search size={17} />
+        Проверить адрес
+      </button>
       {!demo &&
         (reset ? (
           <div className="confirm">
@@ -411,7 +404,6 @@ export default function Pilot() {
           </div>
         ) : (
           <button className="text subdued" onClick={() => setReset(true)}>
-            <RotateCcw size={15} />
             Начать заново
           </button>
         ))}
@@ -446,10 +438,17 @@ export default function Pilot() {
           </select>
           <ChevronDown size={16} />
         </div>
-        <button aria-label="Как это работает" className="help" onClick={() => help.current?.showModal()}>
-          <CircleHelp size={20} />
-          <span>Как это работает</span>
-        </button>
+        <div className="header-actions">
+          {demo && (
+            <button className="leave" onClick={() => exampleMode(false)}>
+              Выйти из примера <X size={16} />
+            </button>
+          )}
+          <button aria-label="Как это работает" className="help" onClick={() => help.current?.showModal()}>
+            <CircleHelp size={20} />
+            <span>Как это работает</span>
+          </button>
+        </div>
       </header>
       <CityMap
         points={points}
@@ -460,6 +459,7 @@ export default function Pilot() {
         picking={picking}
         preview={approx}
         showContours={showContours}
+        collapsed={collapsed}
         onPick={choose}
         onEdit={(point) => {
           if (!checking) go({ kind: "edit", point });
@@ -467,26 +467,36 @@ export default function Pilot() {
         }}
       >
         {picking ? (
-          <button className="map-prompt" onClick={() => go(view)}>
-            <X size={17} />
-            Нажмите на карту · Отмена
-          </button>
+          <div className="map-prompt">
+            Выберите точку на карте<button onClick={() => go(view)}>Отмена</button>
+          </div>
         ) : (
-          !!points.length && (
-            <div className="map-status">
-              <House size={16} />
-              <span>
-                {status}
-                {approx && <small>{demo ? "Пример · " : ""}Оценка по прямой, без учёта дорог</small>}
-              </span>
-            </div>
-          )
-        )}
-        {folded && !picking && (
-          <button className="show-panel" onClick={() => setFolded(false)}>
-            <ChevronUp />
-            {points.length ? "Точки притяжения · " + points.length : "Открыть панель"}
-          </button>
+          <>
+            {view.kind === "start" && !!points.length && (
+              <div className="map-status" role="status">
+                <div>
+                  {result?.optimalArea && <i />}
+                  {status}
+                </div>
+                {result && !result.optimalArea && (
+                  <span className="advice">Увеличьте время или смените транспорт</span>
+                )}
+                {approx && <span>Оценка по прямой без учёта дорог</span>}
+              </div>
+            )}
+            {view.kind === "start" && canCompare && (
+              <button className="focus-area" aria-pressed={focusArea} onClick={() => setFocusArea((v) => !v)}>
+                {showContours ? <Scan size={18} /> : <Layers size={18} />}
+                {showContours ? "Приблизить зону" : "Показать все зоны"}
+              </button>
+            )}
+            {folded && (
+              <button className="show-panel" onClick={() => setFolded(false)}>
+                <ChevronUp size={18} />
+                Открыть панель
+              </button>
+            )}
+          </>
         )}
         {!!points.length && !approx && <span className="provider">Маршруты 2ГИС</span>}
       </CityMap>
@@ -507,7 +517,11 @@ export default function Pilot() {
                 Повторить загрузку
               </button>
             ) : (
-              <p>Загружаем карту…</p>
+              <div className="loading" role="status" aria-label="Загружаем точки">
+                <i />
+                <i />
+                <i />
+              </div>
             )
           ) : (
             <>
@@ -554,11 +568,7 @@ export default function Pilot() {
                         ? "Изменить адрес"
                         : "Добавить точку притяжения"}
                   </h2>
-                  <p>
-                    {checking
-                      ? "Укажите, откуда будете добираться до ваших точек притяжения."
-                      : "Куда вам важно добираться из дома?"}
-                  </p>
+
                   <SearchBox
                     label={checking ? "Адрес жилья" : "Адрес точки притяжения"}
                     onSelect={choose}
@@ -589,13 +599,13 @@ export default function Pilot() {
           <h2>Как это работает</h2>
           <h3>1. Укажите точки притяжения</h3>
           <p>
-            Введите адрес или нажмите на карту. Для каждой точки выберите транспорт и максимальное время в
-            пути.
+            Выберите адрес работы, учёбы или другого важного места. Укажите транспорт и время на дорогу от
+            дома.
           </p>
           <h3>2. Посмотрите, где искать жильё</h3>
           <p>
-            Пунктир показывает границы зон отдельных точек. Цвет контура совпадает с цветом номера. Зелёная
-            заливка показывает, где выполняются все условия. Если её нет, попробуйте увеличить время.
+            Цвет пунктирной линии соответствует номеру точки. Зелёная область подходит по времени для всех
+            точек.
           </p>
           <h3>3. Проверьте адрес</h3>
           <p>Выберите конкретное место проживания и сравните время до каждой точки с лимитом.</p>

@@ -29,18 +29,18 @@ export const examples: Point[] = [
     latitude: 55.7033,
     longitude: 37.5302,
     transport: "public_transport",
-    travelTimeMinutes: 15,
+    travelTimeMinutes: 20,
     arrivalHour: 10,
   },
   {
     id: -3,
     type: "fitness",
     name: "Спортзал",
-    address: "Лужники",
-    latitude: 55.7157,
-    longitude: 37.5537,
-    transport: "walking",
-    travelTimeMinutes: 35,
+    address: "Парк Горького",
+    latitude: 55.7297,
+    longitude: 37.6014,
+    transport: "public_transport",
+    travelTimeMinutes: 20,
     arrivalHour: 19,
   },
 ];
@@ -49,7 +49,7 @@ const landmarks: [string, number, number][] = [
   ...examples.map((p): [string, number, number] => [p.address, p.latitude, p.longitude]),
   ["Красная площадь", 55.7539, 37.6208],
   ["ВДНХ", 55.8298, 37.6339],
-  ["Парк Горького", 55.7297, 37.6014],
+  ["Лужники", 55.7157, 37.5537],
   ["Киевский вокзал", 55.7435, 37.5662],
   ["Парк Победы", 55.7364, 37.5151],
   ["Сокольники", 55.7947, 37.6797],
@@ -88,7 +88,7 @@ const metresPerMinute = (p: Point) =>
 export const radiusMeters = (p: Point) => p.travelTimeMinutes * metresPerMinute(p);
 
 export function pointColor(index: number) {
-  const colors = ["#8dbaff", "#ffc470", "#da9bff", "#ff8eac", "#c5e87a"];
+  const colors = ["#93baff", "#ffbf78", "#d4adff", "#ff94ab", "#bee67b"];
   return colors[index % colors.length];
 }
 

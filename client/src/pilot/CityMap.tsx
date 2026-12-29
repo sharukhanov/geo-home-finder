@@ -12,6 +12,7 @@ type Props = {
   picking: boolean;
   preview: boolean;
   showContours: boolean;
+  collapsed: boolean;
   onPick: (point: GeocodeResult) => void;
   onEdit: (point: Point) => void;
   center?: [number, number];
@@ -35,16 +36,16 @@ export default function CityMap(props: Props) {
   const callbacks = useRef(props);
   callbacks.current = props;
   const [unavailable, setUnavailable] = useState(false);
-  const { points, area, selected, checking, preview, center, showContours } = props;
+  const { points, area, selected, checking, preview, center, showContours, collapsed } = props;
   useEffect(() => {
     const el = container.current!;
     const m = (map.current = L.map(el, {
       zoomControl: false,
       attributionControl: true,
-      zoomSnap: 0.5,
+      zoomSnap: 0.1,
     }).setView([55.746, 37.578], 12));
     m.attributionControl.setPrefix(false);
-    L.control.zoom({ position: "bottomright", zoomInTitle: "Приблизить", zoomOutTitle: "Отдалить" }).addTo(m);
+    L.control.zoom({ position: "bottomleft", zoomInTitle: "Приблизить", zoomOutTitle: "Отдалить" }).addTo(m);
     const tiles = L.tileLayer(
       import.meta.env.VITE_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
       {
@@ -66,10 +67,7 @@ export default function CityMap(props: Props) {
         displayName: lat.toFixed(5) + ", " + lng.toFixed(5),
       }),
     );
-    const observer = new ResizeObserver(() => m.invalidateSize({ animate: false }));
-    observer.observe(el);
     return () => {
-      observer.disconnect();
       m.remove();
       map.current = undefined;
     };
@@ -82,9 +80,9 @@ export default function CityMap(props: Props) {
       L.geoJSON(area.optimalArea, {
         interactive: false,
         style: {
-          color: "#36ffc1",
+          color: "#50f1bd",
           weight: 3,
-          fillOpacity: 0.4,
+          fillOpacity: 0.39,
           dashArray: preview && !showContours ? "8 4" : undefined,
         },
       }).addTo(layer);
@@ -97,60 +95,80 @@ export default function CityMap(props: Props) {
         L.geoJSON(geometry, {
           interactive: false,
           style: {
-            weight: 2,
+            weight: 1.8,
+            opacity: 0.86,
             color,
-            dashArray: "6 5",
+            dashArray: "5 6",
             fillColor: color,
-            fillOpacity: area.optimalArea ? 0.04 : 0.1,
+            fillOpacity: area.optimalArea ? 0.015 : 0.1,
           },
         }).addTo(layer);
       });
     }
+    const middle = L.latLngBounds(points.map((p) => L.latLng(p.latitude, p.longitude)));
     points.forEach((point, i) => {
       const marker = L.marker([point.latitude, point.longitude], {
-        icon: pin(point.name, showContours ? pointColor(i) : "#41f8bf", i + 1),
-        title: "Изменить · " + point.name,
+        icon: pin(point.name, pointColor(i), i + 1),
+        title: "Изменить точку " + point.name,
         alt: point.name,
       }).addTo(layer);
-      marker.getElement()?.setAttribute("aria-label", "Изменить · " + point.name);
+      if (point.longitude < middle.getCenter().lng) marker.getElement()?.classList.add("label-left");
+      marker.getElement()?.setAttribute("aria-label", "Изменить точку " + point.name);
       marker.on("click", () => callbacks.current.onEdit(point));
     });
     if (selected) {
-      const latlng: [number, number] = [selected.latitude, selected.longitude];
-      L.marker(latlng, {
-        icon: pin(checking ? "Адрес" : "Выбрано", "#ffd081"),
+      L.marker([selected.latitude, selected.longitude], {
+        icon: pin(checking ? "Адрес" : "Выбрано", "#65eac1"),
         interactive: false,
         keyboard: false,
         zIndexOffset: 2000,
       }).addTo(layer);
-      m.setView(latlng, Math.max(13, m.getZoom()), { animate: false });
-    } else if (points.length) {
-      const bounds =
-        !showContours && area?.optimalArea && points.length > 1
-          ? L.geoJSON(area.optimalArea).getBounds()
-          : layer.getBounds();
-      m.fitBounds(bounds, {
-        animate: false,
-        paddingTopLeft: [26, Math.min(92, m.getSize().y / 3)],
-        paddingBottomRight: [showContours ? 26 : Math.min(86, m.getSize().x / 4), 48],
-        maxZoom: showContours ? 14 : 16,
-      });
-    } else m.setView(center || [55.746, 37.578], 12, { animate: false });
+    }
+    const bounds =
+      !showContours && area?.optimalArea && points.length > 1
+        ? L.geoJSON(area.optimalArea).getBounds()
+        : layer.getBounds();
+    // The map extends under the floating panel. Only fit into unobstructed space.
+    const element = m.getContainer();
+    function frame() {
+      m.invalidateSize({ animate: false });
+      const { x: w, y: h } = m.getSize();
+      const spare = collapsed ? 0 : parseFloat(getComputedStyle(element).getPropertyValue("--reserve")) || 0;
+      const panel = element.closest(".pilot")?.querySelector("aside");
+      const right =
+        spare && panel ? element.getBoundingClientRect().right - panel.getBoundingClientRect().left : 0;
+      const destination = selected
+        ? L.latLng(selected.latitude, selected.longitude)
+        : L.latLng(center || [55.746, 37.578]);
+      if (selected || !bounds.isValid() || (callbacks.current.picking && center)) {
+        const zoom = selected ? 14 : 12;
+        const pos = m.project(destination, zoom).add([right / 2, 0]);
+        m.setView(m.unproject(pos, zoom), zoom, { animate: false });
+      } else {
+        const narrow = w - right < 570;
+        m.fitBounds(bounds, {
+          animate: false,
+          paddingTopLeft: [narrow ? 16 : 56, Math.min(narrow ? 83 : 92, h * 0.25)],
+          paddingBottomRight: [right + (narrow ? 20 : 52), Math.min(narrow ? 72 : 50, h * 0.2)],
+          maxZoom: showContours ? 14 : 16,
+        });
+      }
+    }
+    frame();
+    const observer = new ResizeObserver(frame);
+    observer.observe(element);
     return () => {
+      observer.disconnect();
       layer.remove();
     };
-  }, [points, area, selected, checking, preview, center, showContours]);
-  useEffect(() => {
-    if (!center || (callbacks.current.points.length && !callbacks.current.picking)) return;
-    map.current?.setView(center, 12, { animate: false });
-  }, [center]);
+  }, [points, area, selected, checking, preview, center, showContours, collapsed]);
   return (
     <div className={"city" + (props.picking ? " picking" : "")}>
       <svg aria-hidden className="map-filter" width="0" height="0">
         <filter id="night" colorInterpolationFilters="sRGB">
           <feColorMatrix
             type="matrix"
-            values="-.27 -.34 -.19 0 .845   -.35 -.41 -.14 0 1   -.63 -.38 .04 0 1.125   0 0 0 1 0"
+            values="-.38 -.35 -.19 0 .966  -.64 -.28 -.12 0 1.122  -1.02 -.16 .09 0 1.214  0 0 0 1 0"
           />
         </filter>
       </svg>

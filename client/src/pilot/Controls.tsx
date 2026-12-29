@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
+  ChevronDown,
   MapPin,
   Search,
   X,
@@ -19,14 +20,12 @@ export function SearchBox({
   onSelect,
   onMap,
   label,
-  initial = "",
 }: {
   onSelect: (p: GeocodeResult) => void;
   onMap: () => void;
   label: string;
-  initial?: string;
 }) {
-  const [text, setText] = useState(initial);
+  const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
   const [results, setResults] = useState<GeocodeResult[]>();
   const [busy, setBusy] = useState(false);
@@ -35,7 +34,7 @@ export function SearchBox({
   const field = useRef<HTMLInputElement>(null);
   const pending = useRef<AbortController>();
   useEffect(() => () => pending.current?.abort(), []);
-  const nearby = suggestions(text);
+  const nearby = text.trim() ? suggestions(text) : [];
   const options = results ?? nearby;
   function change(q: string) {
     pending.current?.abort();
@@ -105,7 +104,7 @@ export function SearchBox({
           type="text"
           autoComplete="off"
           maxLength={300}
-          placeholder="Введите адрес"
+          placeholder="Тверская улица, 13"
           value={text}
           onChange={(e) => change(e.target.value)}
           onFocus={() => setOpen(true)}
@@ -174,21 +173,13 @@ export function SearchBox({
           ))}
         </div>
       )}
-      <small role="status">
-        {failed
-          ? "Поиск недоступен. Выберите точку на карте."
-          : busy
-            ? "Ищем адрес…"
-            : results?.length === 0
-              ? "Адрес не найден. Уточните запрос или выберите точку на карте."
-              : results
-                ? "Выберите подходящий адрес из списка."
-                : text
-                  ? "Для поиска по адресу нажмите Enter или стрелку."
-                  : label === "Адрес жилья"
-                    ? "Можно ввести адрес или координаты."
-                    : "Например, Тверская улица, 13"}
-      </small>
+      {(failed || results?.length === 0) && (
+        <small className="warn" role="alert">
+          {failed
+            ? "Поиск недоступен. Выберите точку на карте."
+            : "Уточните адрес или выберите точку на карте."}
+        </small>
+      )}
       <button className="primary" onClick={onMap}>
         <MapPin size={21} />
         Выбрать на карте
@@ -218,24 +209,25 @@ export function Limit({
   return (
     <div className="limit">
       <output>до {draft} мин</output>
-      <input
-        id={id}
-        type="range"
-        min={5}
-        max={60}
-        step={5}
-        value={draft}
-        aria-label={id ? undefined : "Время в пути · " + name}
-        aria-valuetext={draft + " минут"}
-        disabled={disabled}
-        style={{ backgroundSize: ((draft - 5) / 55) * 100 + "% 100%" }}
-        onChange={(e) => setDraft(+e.target.value)}
-        onPointerUp={(e) => commit(+e.currentTarget.value)}
-        onPointerCancel={() => setDraft(minutes)}
-        onKeyUp={(e) => {
-          if (/Arrow|Page|Home|End/.test(e.key)) commit(+e.currentTarget.value);
-        }}
-      />
+      <div className="track" style={{ "--progress": ((draft - 5) / 55) * 100 + "%" } as React.CSSProperties}>
+        <input
+          id={id}
+          type="range"
+          min={5}
+          max={60}
+          step={5}
+          value={draft}
+          aria-label={id ? undefined : "Время в пути до точки «" + name + "»"}
+          aria-valuetext={draft + " минут"}
+          disabled={disabled}
+          onChange={(e) => setDraft(+e.target.value)}
+          onPointerUp={(e) => commit(+e.currentTarget.value)}
+          onPointerCancel={() => setDraft(minutes)}
+          onKeyUp={(e) => {
+            if (/Arrow|Page|Home|End/.test(e.key)) commit(+e.currentTarget.value);
+          }}
+        />
+      </div>
     </div>
   );
 }
@@ -293,32 +285,41 @@ export function Editor({
         <Pencil size={16} />
       </button>
       <label htmlFor="point-name">Как назвать эту точку?</label>
-      <input
-        className="name"
-        id="point-name"
-        required
-        maxLength={80}
-        value={p.name}
-        onChange={(e) => set({ ...p, name: e.target.value })}
-      />
-      <div className="categories">
-        {POINT_TYPES.map((t) => (
-          <button
-            type="button"
-            key={t.value}
-            aria-pressed={p.type === t.value}
-            onClick={() =>
-              set({
-                ...p,
-                type: t.value,
-                name: t.value === "fitness" ? "Спортзал" : t.name,
-                ...(p.id ? {} : { travelTimeMinutes: t.defaultMinutes, arrivalHour: t.defaultArrivalHour }),
-              })
-            }
+      <div className="name-wrap">
+        <input
+          className="name"
+          id="point-name"
+          required
+          maxLength={80}
+          value={p.name}
+          onChange={(e) => set({ ...p, name: e.target.value })}
+        />
+        <div className="presets">
+          <ChevronDown size={17} />
+          <select
+            value=""
+            aria-label="Выбрать тип точки"
+            onChange={(e) => {
+              const t = POINT_TYPES.find((t) => t.value === e.target.value);
+              if (t)
+                set({
+                  ...p,
+                  type: t.value,
+                  name: t.value === "fitness" ? "Спортзал" : t.name,
+                  ...(p.id ? {} : { travelTimeMinutes: t.defaultMinutes, arrivalHour: t.defaultArrivalHour }),
+                });
+            }}
           >
-            {t.value === "fitness" ? "Спортзал" : t.name}
-          </button>
-        ))}
+            <option value="" disabled>
+              Тип точки
+            </option>
+            {POINT_TYPES.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.value === "fitness" ? "Спортзал" : t.name}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
       <h3 id="transport-question">Как вы хотите добираться?</h3>
       <div className="modes" role="group" aria-labelledby="transport-question">
@@ -347,7 +348,7 @@ export function Editor({
         />
       </div>
       {approx ? (
-        <small>Оценка по прямой, без дорог, пробок и расписаний.</small>
+        <p className="explain">Оценка по прямой без учёта дорог</p>
       ) : (
         <label className="arrival">
           Прибытие, МСК
