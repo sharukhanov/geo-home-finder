@@ -8,6 +8,7 @@ import {
   CircleHelp,
   CirclePlay,
   House,
+  Layers,
   MapPin,
   Pencil,
   Plus,
@@ -22,7 +23,17 @@ import { TRANSPORT_LABELS } from "@/lib/point-types";
 import type { GeocodeResult } from "@/lib/map-utils";
 import type { CalculateResponse } from "@/lib/geo-types";
 import { FeedbackWidget } from "@/components/feedback-widget";
-import { examples, previewArea, previewMinutes, zoneTitle, type Point, type Journey } from "./model";
+import {
+  containedPoint,
+  distanceLabel,
+  examples,
+  pointColor,
+  previewArea,
+  previewMinutes,
+  zoneTitle,
+  type Point,
+  type Journey,
+} from "./model";
 import { Editor, Limit, SearchBox, useAddress } from "./Controls";
 import CityMap from "./CityMap";
 import { Skyline } from "./Skyline";
@@ -151,6 +162,7 @@ export default function Pilot() {
   const [view, setView] = useState<View>(origin);
   const [picking, setPicking] = useState(false);
   const [folded, setFolded] = useState(false);
+  const [focusArea, setFocusArea] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [reset, setReset] = useState(false);
@@ -257,15 +269,18 @@ export default function Pilot() {
   const checking = view.kind === "check";
   const selected = editing ? coords(editing) : checking ? view.address : undefined;
   const result = area.data;
+  const canCompare = points.length > 1 && !!result?.optimalArea;
+  const showContours = points.length > 1 && (!canCompare || !focusArea);
+  const limiting = approx && canCompare ? containedPoint(points) : undefined;
+  const other = limiting && points.length === 2 ? points.find((p) => p.id !== limiting.id) : undefined;
+  useEffect(() => setFocusArea(false), [points.length]);
   const status = area.isError
     ? "Расчёт недоступен"
     : !result
       ? "Рассчитываем зону…"
       : !result.optimalArea
         ? "Подходящей зоны пока нет"
-        : approx
-          ? "Оценка по прямой"
-          : zoneTitle;
+        : zoneTitle;
   const placing = () => go(view, true);
   const initial = view.kind === "start" && !points.length;
   const collapsed = folded || picking;
@@ -315,7 +330,9 @@ export default function Pilot() {
             onClick={() => go({ kind: "edit", point: p })}
             aria-label={"Изменить точку " + p.name}
           >
-            <b>{i + 1}</b>
+            <b style={showContours ? { borderColor: pointColor(i), color: pointColor(i) } : undefined}>
+              {i + 1}
+            </b>
             <span>{p.name}</span>
             <Pencil size={14} />
           </button>
@@ -323,6 +340,7 @@ export default function Pilot() {
             <small>{p.address}</small>
             <small>
               {TRANSPORT_LABELS[p.transport]?.label}
+              {approx && " · " + distanceLabel(p)}
               {!approx && " · к " + String(p.arrivalHour).padStart(2, "0") + ":00"}
             </small>
           </div>
@@ -343,12 +361,33 @@ export default function Pilot() {
           {result?.optimalArea && <BadgeCheck size={23} />}
           {status}
         </h3>
-        {approx && <small>Без учёта дорог и расписаний. Это демонстрация, время в пути условное.</small>}
+        {result?.optimalArea && (
+          <p>
+            {limiting ? (
+              other ? (
+                <>
+                  Зона «{limiting.name}» целиком внутри зоны «{other.name}». Поэтому зелёная область совпадает
+                  с зоной «{limiting.name}».
+                </>
+              ) : (
+                <>Зона «{limiting.name}» целиком входит во все остальные зоны. Она и выделена зелёным.</>
+              )
+            ) : points.length === 1 ? (
+              "Зелёным показана зона для первой точки. Добавьте ещё одну, чтобы сравнить условия."
+            ) : (
+              "Зелёным выделена территория, которая подходит по времени для всех точек."
+            )}
+          </p>
+        )}
+        {approx && <small>Оценка по прямой. Радиусы условные, без учёта дорог и расписаний.</small>}
         {result && !result.optimalArea && (
           <p>Попробуйте увеличить время в пути или изменить способ передвижения.</p>
         )}
-        {result?.optimalArea && !approx && (
-          <p>По оценке 2ГИС, отсюда можно добраться до каждой точки за выбранное время.</p>
+        {canCompare && (
+          <button className="outline" onClick={() => setFocusArea((v) => !v)}>
+            <Layers size={18} />
+            {showContours ? "Приблизить результат" : "Показать зоны всех точек"}
+          </button>
         )}
         {!!result?.districts?.length && <p>{result.districts.join(" · ")}</p>}
         {area.isError && (
@@ -420,6 +459,7 @@ export default function Pilot() {
         center={cities[city]}
         picking={picking}
         preview={approx}
+        showContours={showContours}
         onPick={choose}
         onEdit={(point) => {
           if (!checking) go({ kind: "edit", point });
@@ -435,8 +475,10 @@ export default function Pilot() {
           !!points.length && (
             <div className="map-status">
               <House size={16} />
-              {demo ? "Пример · " : ""}
-              {status}
+              <span>
+                {status}
+                {approx && <small>{demo ? "Пример · " : ""}Оценка по прямой, без учёта дорог</small>}
+              </span>
             </div>
           )
         )}
@@ -552,8 +594,8 @@ export default function Pilot() {
           </p>
           <h3>2. Посмотрите, где искать жильё</h3>
           <p>
-            Мятным цветом выделена область, которая подходит по всем лимитам. Если области не пересекаются,
-            видны отдельные контуры. Передвиньте ползунок, чтобы сравнить варианты.
+            Пунктир показывает границы зон отдельных точек. Цвет контура совпадает с цветом номера. Зелёная
+            заливка показывает, где выполняются все условия. Если её нет, попробуйте увеличить время.
           </p>
           <h3>3. Проверьте адрес</h3>
           <p>Выберите конкретное место проживания и сравните время до каждой точки с лимитом.</p>

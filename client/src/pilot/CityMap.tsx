@@ -1,7 +1,7 @@
 import L from "leaflet";
 import { useEffect, useRef, useState } from "react";
 import type { GeocodeResult } from "@/lib/map-utils";
-import type { Area, Point } from "./model";
+import { pointColor, type Area, type Point } from "./model";
 
 type Props = {
   children?: React.ReactNode;
@@ -11,6 +11,7 @@ type Props = {
   checking: boolean;
   picking: boolean;
   preview: boolean;
+  showContours: boolean;
   onPick: (point: GeocodeResult) => void;
   onEdit: (point: Point) => void;
   center?: [number, number];
@@ -34,7 +35,7 @@ export default function CityMap(props: Props) {
   const callbacks = useRef(props);
   callbacks.current = props;
   const [unavailable, setUnavailable] = useState(false);
-  const { points, area, selected, checking, preview, center } = props;
+  const { points, area, selected, checking, preview, center, showContours } = props;
   useEffect(() => {
     const el = container.current!;
     const m = (map.current = L.map(el, {
@@ -65,7 +66,7 @@ export default function CityMap(props: Props) {
         displayName: lat.toFixed(5) + ", " + lng.toFixed(5),
       }),
     );
-    const observer = new ResizeObserver(() => m.invalidateSize({ pan: false }));
+    const observer = new ResizeObserver(() => m.invalidateSize({ animate: false }));
     observer.observe(el);
     return () => {
       observer.disconnect();
@@ -75,27 +76,39 @@ export default function CityMap(props: Props) {
   }, []);
   useEffect(() => {
     const m = map.current!;
+    m.invalidateSize({ animate: false });
     const layer = L.featureGroup().addTo(m);
-    if (area) {
-      const overlaps = !!area.optimalArea;
-      const shapes = area.optimalArea ? [area.optimalArea] : area.isochrones.map((a) => a.geometry);
-      shapes.forEach((shape, i) => {
-        const color = overlaps ? "#36ffc1" : ["#86b4ff", "#fbbe72", "#dca3ff"][i % 3];
-        L.geoJSON(shape, {
+    if (area?.optimalArea) {
+      L.geoJSON(area.optimalArea, {
+        interactive: false,
+        style: {
+          color: "#36ffc1",
+          weight: 3,
+          fillOpacity: 0.4,
+          dashArray: preview && !showContours ? "8 4" : undefined,
+        },
+      }).addTo(layer);
+    }
+    if (area && showContours) {
+      area.isochrones.forEach(({ pointId, geometry }) => {
+        const index = points.findIndex((point) => point.id === pointId);
+        if (index < 0) return;
+        const color = pointColor(index);
+        L.geoJSON(geometry, {
           interactive: false,
           style: {
-            weight: 2.5,
+            weight: 2,
             color,
-            dashArray: preview ? "7 5" : undefined,
+            dashArray: "6 5",
             fillColor: color,
-            fillOpacity: overlaps ? 0.26 : 0.1,
+            fillOpacity: area.optimalArea ? 0.04 : 0.1,
           },
         }).addTo(layer);
       });
     }
     points.forEach((point, i) => {
       const marker = L.marker([point.latitude, point.longitude], {
-        icon: pin(point.name, "#41f8bf", i + 1),
+        icon: pin(point.name, showContours ? pointColor(i) : "#41f8bf", i + 1),
         title: "Изменить · " + point.name,
         alt: point.name,
       }).addTo(layer);
@@ -112,20 +125,23 @@ export default function CityMap(props: Props) {
       }).addTo(layer);
       m.setView(latlng, Math.max(13, m.getZoom()), { animate: false });
     } else if (points.length) {
-      const bounds = layer.getBounds();
+      const bounds =
+        !showContours && area?.optimalArea && points.length > 1
+          ? L.geoJSON(area.optimalArea).getBounds()
+          : layer.getBounds();
       m.fitBounds(bounds, {
         animate: false,
-        paddingTopLeft: [42, 56],
-        paddingBottomRight: [Math.min(108, m.getSize().x / 4), 45],
-        maxZoom: 14,
+        paddingTopLeft: [26, Math.min(92, m.getSize().y / 3)],
+        paddingBottomRight: [showContours ? 26 : Math.min(86, m.getSize().x / 4), 48],
+        maxZoom: showContours ? 14 : 16,
       });
     } else m.setView(center || [55.746, 37.578], 12, { animate: false });
     return () => {
       layer.remove();
     };
-  }, [points, area, selected, checking, preview, center]);
+  }, [points, area, selected, checking, preview, center, showContours]);
   useEffect(() => {
-    if (!center) return;
+    if (!center || (callbacks.current.points.length && !callbacks.current.picking)) return;
     map.current?.setView(center, 12, { animate: false });
   }, [center]);
   return (

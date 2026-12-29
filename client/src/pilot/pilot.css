@@ -217,6 +217,12 @@
 }
 .pilot .map-status {
   pointer-events: none;
+  border-radius: 15px;
+}
+.pilot .map-status small {
+  margin: 1px 0 0;
+  font-size: 12px;
+  font-weight: 450;
 }
 .pilot .provider {
   position: absolute;

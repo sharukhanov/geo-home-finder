@@ -84,6 +84,30 @@ export function suggestions(text: string): GeocodeResult[] {
 // Deliberately simple, explicitly labelled preview. Never substituted for a failed route.
 const metresPerMinute = (p: Point) =>
   p.transport === "walking" ? 75 : p.transport === "driving" ? 350 : 240;
+
+export const radiusMeters = (p: Point) => p.travelTimeMinutes * metresPerMinute(p);
+
+export function pointColor(index: number) {
+  const colors = ["#8dbaff", "#ffc470", "#da9bff", "#ff8eac", "#c5e87a"];
+  return colors[index % colors.length];
+}
+
+// Only the straight-line model uses circles. Never infer containment for road isochrones.
+export function containedPoint(points: Point[]) {
+  if (points.length < 2) return undefined;
+  const smallest = points.reduce((a, b) => (radiusMeters(a) < radiusMeters(b) ? a : b));
+  const center = (p: Point) => ({ lat: p.latitude, lng: p.longitude });
+  return points.every(
+    (p) => calculateDistance(center(smallest), center(p)) + radiusMeters(smallest) <= radiusMeters(p),
+  )
+    ? smallest
+    : undefined;
+}
+
+export function distanceLabel(point: Point) {
+  const r = radiusMeters(point);
+  return r < 1000 ? r + " м" : (r / 1000).toLocaleString("ru-RU") + " км";
+}
 export function previewMinutes(p: Point, from: GeocodeResult) {
   return Math.ceil(
     calculateDistance({ lat: p.latitude, lng: p.longitude }, { lat: from.latitude, lng: from.longitude }) /
@@ -93,7 +117,7 @@ export function previewMinutes(p: Point, from: GeocodeResult) {
 
 export function previewArea(points: Point[]): Area {
   const rings = points.map((p) => {
-    const radius = (p.travelTimeMinutes * metresPerMinute(p)) / 111195;
+    const radius = radiusMeters(p) / 111195;
     const ring: Ring = Array.from({ length: 128 }, (_, i) => {
       const t = (i * Math.PI) / 64;
       return [
