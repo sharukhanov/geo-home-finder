@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   MapPinned,
@@ -247,20 +247,23 @@ export function Limit({
 }
 
 export function useAddress(p: GeocodeResult) {
-  const [address, setAddress] = useState(p.displayName);
+  const [resolved, setResolved] = useState<{ point: GeocodeResult; name: string }>();
   useEffect(() => {
     let current = true;
-    setAddress(p.displayName);
+
     if (/^[-\d.]+, [-\d.]+$/.test(p.displayName)) {
-      reverseGeocode({ lat: p.latitude, lng: p.longitude }).then((value) => {
-        if (current) setAddress(value);
-      });
+      const timer = setTimeout(() => {
+        reverseGeocode({ lat: p.latitude, lng: p.longitude }).then((name) => {
+          if (current) setResolved({ point: p, name });
+        });
+      }, 280);
+      return () => {
+        current = false;
+        clearTimeout(timer);
+      };
     }
-    return () => {
-      current = false;
-    };
   }, [p]);
-  return address;
+  return resolved?.point === p ? resolved.name : p.displayName;
 }
 
 export function Editor({
@@ -278,12 +281,15 @@ export function Editor({
   approx: boolean;
   busy: boolean;
 }) {
-  const [p, set] = useState(point);
+  const [draft, set] = useState(point);
+  const p = { ...draft, latitude: point.latitude, longitude: point.longitude, address: point.address };
   const minutesEdited = useRef(!!point.id);
   const hourEdited = useRef(!!point.id);
-  const location = { latitude: point.latitude, longitude: point.longitude, displayName: point.address };
-  const fixed = useRef(location);
-  const address = useAddress(fixed.current);
+  const location = useMemo(
+    () => ({ latitude: point.latitude, longitude: point.longitude, displayName: point.address }),
+    [point.latitude, point.longitude, point.address],
+  );
+  const address = useAddress(location);
   const [confirm, setConfirm] = useState(false);
   const icons = [Bus, Car, Footprints];
   return (
@@ -295,9 +301,9 @@ export function Editor({
       }}
     >
       <h2>{p.id ? "Изменить точку" : "Новая точка притяжения"}</h2>
-      <button type="button" className="location" onClick={() => changeAddress(p)}>
+      <button type="button" className="location" onClick={() => changeAddress({ ...p, address })}>
         <MapPin size={18} />
-        <span>{address}</span>
+        <span aria-live="polite">{address}</span>
         <Pencil size={16} />
       </button>
       <label htmlFor="point-name">Как назвать эту точку?</label>

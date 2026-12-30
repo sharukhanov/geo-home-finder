@@ -1,3 +1,4 @@
+import { addVector, drawZones } from "./basemap";
 import L from "leaflet";
 import { useEffect, useRef, useState } from "react";
 import type { GeocodeResult } from "@/lib/map-utils";
@@ -15,6 +16,7 @@ type Props = {
   showContours: boolean;
   collapsed: boolean;
   editing: boolean;
+  editingId?: number;
   cityJump: boolean;
   onGroup: (points: Point[]) => void;
   onPick: (point: GeocodeResult) => void;
@@ -27,10 +29,12 @@ function pin(text: string, color: string, index?: number | string) {
   node.className = "pin-content";
   node.style.setProperty("--pin", color);
   const icon = document.createElement("b");
-  icon.textContent = index ? String(index) : "•";
+  if (index) icon.textContent = String(index);
+  else node.classList.add("selected-pin");
   const title = document.createElement("span");
   title.textContent = text;
-  node.append(icon, title);
+  node.append(icon);
+  if (index) node.append(title);
   return L.divIcon({ className: "pilot-pin", html: node, iconSize: [32, 36], iconAnchor: [16, 35] });
 }
 
@@ -40,6 +44,8 @@ export default function CityMap(props: Props) {
   const lastFrame = useRef(props.reframe);
   const callbacks = useRef(props);
   callbacks.current = props;
+  const [vector, setVector] = useState<import("maplibre-gl").Map>();
+  const wasEditing = useRef(false);
   const [unavailable, setUnavailable] = useState(false);
   const { points, area, selected, checking, preview, center, showContours, collapsed } = props;
   useEffect(() => {
@@ -65,6 +71,7 @@ export default function CityMap(props: Props) {
       if (!el.querySelector(".leaflet-tile-loaded")) setUnavailable(true);
     });
     tiles.on("tileload", () => setUnavailable(false));
+    const cleanupVector = addVector(m, tiles, setVector);
     m.on("click", ({ latlng: { lat, lng } }) =>
       callbacks.current.onPick({
         latitude: lat,
@@ -73,10 +80,14 @@ export default function CityMap(props: Props) {
       }),
     );
     return () => {
+      cleanupVector();
       m.remove();
       map.current = undefined;
     };
   }, []);
+  useEffect(() => {
+    if (vector) drawZones(vector, area, points, showContours, preview);
+  }, [vector, area, points, showContours, preview]);
   useEffect(() => {
     const m = map.current!;
     m.invalidateSize({ animate: false });
@@ -88,11 +99,16 @@ export default function CityMap(props: Props) {
     if (area?.optimalArea) {
       L.geoJSON(area.optimalArea, {
         interactive: false,
+        style: { ...geometryStyle, color: "#051e26", weight: 5.5, opacity: 0.88, fill: false },
+      }).addTo(layer);
+      L.geoJSON(area.optimalArea, {
+        interactive: false,
         style: {
           ...geometryStyle,
-          color: "#50f1bd",
+          color: "#54ffd0",
+          fillColor: "#16e7a5",
           weight: 3,
-          fillOpacity: 0.39,
+          fillOpacity: 0.235,
           dashArray: preview && !showContours ? "8 4" : undefined,
         },
       }).addTo(layer);
@@ -119,6 +135,7 @@ export default function CityMap(props: Props) {
     const middle = L.latLngBounds(points.map((p) => L.latLng(p.latitude, p.longitude)));
     const groups = new Map<string, Point[]>();
     points.forEach((p) => {
+      if (p.id === props.editingId) return;
       const key = p.latitude.toFixed(5) + "," + p.longitude.toFixed(5);
       groups.set(key, [...(groups.get(key) ?? []), p]);
     });
@@ -126,9 +143,12 @@ export default function CityMap(props: Props) {
       const point = group[0],
         i = points.indexOf(point);
       const multiple = group.length > 1;
-      const title = multiple
-        ? "Точки по этому адресу — " + group.map((p) => p.name).join(", ")
-        : "Изменить точку " + point.name;
+      const title =
+        props.editing || checking
+          ? "Выбрать адрес " + point.address
+          : multiple
+            ? "Точки по этому адресу — " + group.map((p) => p.name).join(", ")
+            : "Изменить точку " + point.name;
       const marker = L.marker([point.latitude, point.longitude], {
         icon: multiple
           ? pin("Точек — " + group.length, "#c0d8e6", "×" + group.length)
@@ -140,7 +160,9 @@ export default function CityMap(props: Props) {
       marker.getElement()?.setAttribute("aria-label", title);
       marker.on("click", () => {
         const cb = callbacks.current;
-        if (multiple && !cb.checking && !cb.editing) cb.onGroup(group);
+        if (cb.editing || cb.checking)
+          cb.onPick({ latitude: point.latitude, longitude: point.longitude, displayName: point.address });
+        else if (multiple) cb.onGroup(group);
         else cb.onEdit(point);
       });
     });
@@ -158,6 +180,8 @@ export default function CityMap(props: Props) {
         : layer.getBounds();
     // The map extends under the floating panel. Only fit into unobstructed space.
     const element = m.getContainer();
+    const moving = wasEditing.current && props.editing && !!selected && !resetFrame;
+    wasEditing.current = props.editing && !!selected;
     function frame() {
       m.invalidateSize({ animate: false });
       const { x: w, y: h } = m.getSize();
@@ -171,7 +195,15 @@ export default function CityMap(props: Props) {
       // Keep the user's framing while picking a home or waiting for the new polygons.
       if (!selected && !props.cityJump && (props.picking || (points.length && !area && !resetFrame))) return;
       if (selected || !bounds.isValid() || props.cityJump) {
-        const zoom = selected ? (checking ? Math.max(m.getZoom(), 14) : 14) : w < 700 ? 11 : 12;
+        if (moving) {
+          m.panInside(destination, {
+            animate: false,
+            paddingTopLeft: [32, 48],
+            paddingBottomRight: [right + 32, 28],
+          });
+          return;
+        }
+        const zoom = selected ? Math.max(m.getZoom(), 14) : 12;
         const pos = m.project(destination, zoom).add([right / 2, 0]);
         m.setView(m.unproject(pos, zoom), zoom, { animate: false });
       } else {
@@ -203,6 +235,8 @@ export default function CityMap(props: Props) {
     props.cityJump,
     props.picking,
     props.reframe,
+    props.editing,
+    props.editingId,
   ]);
   return (
     <div className={"city" + (props.picking ? " picking" : "")}>
@@ -212,10 +246,22 @@ export default function CityMap(props: Props) {
             type="matrix"
             values="-.38 -.35 -.19 0 .966  -.64 -.28 -.12 0 1.122  -1.02 -.16 .09 0 1.214  0 0 0 1 0"
           />
+          <feComponentTransfer>
+            <feFuncR type="table" tableValues="0.03 0.10 0.14 0.21 0.38 0.67 0.84 0.95 1" />
+            <feFuncG type="table" tableValues="0.07 0.14 0.21 0.30 0.49 0.74 0.9 0.98 1" />
+            <feFuncB type="table" tableValues="0.1 0.19 0.28 0.38 0.56 0.79 0.94 1 1" />
+          </feComponentTransfer>
         </filter>
       </svg>
-      <div className="map" ref={container} aria-label="Карта. Выберите точку или воспользуйтесь поиском" />
-      {unavailable && <span className="tile-error">Не удалось загрузить карту. Проверьте подключение.</span>}
+      <div
+        className="map"
+        data-basemap={vector ? "vector" : "raster"}
+        ref={container}
+        aria-label="Карта. Выберите точку или воспользуйтесь поиском"
+      />
+      {unavailable && !vector && (
+        <span className="tile-error">Не удалось загрузить карту. Проверьте подключение.</span>
+      )}
       {props.children}
     </div>
   );

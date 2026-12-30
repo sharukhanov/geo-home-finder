@@ -309,7 +309,7 @@ export default function Pilot() {
   const [cityBefore, setCityBefore] = useState<string>();
   const [openGroup, setOpenGroup] = useState<Point[]>([]);
   const [editBase, setEditBase] = useState<Point>();
-  const [notice, setNotice] = useState("");
+
   useEffect(() => {
     const update = () => setDay(nextServiceDay());
     const timer = setInterval(update, 30000);
@@ -412,7 +412,7 @@ export default function Pilot() {
     setError("");
     setDup(undefined);
     setOpenGroup([]);
-    setNotice("");
+
     if (!choose) setCityBefore(undefined);
     setTall(false);
     setView(next);
@@ -423,8 +423,13 @@ export default function Pilot() {
   function choose(p: GeocodeResult) {
     if (!ready || busy) return;
     if (view.kind === "edit") {
+      setError("");
+      setDup(undefined);
       setFolded(false);
-      setNotice("Для смены адреса нажмите на него в форме.");
+      setView({
+        kind: "edit",
+        point: { ...view.point, latitude: p.latitude, longitude: p.longitude, address: p.displayName },
+      });
       return;
     }
     if (view.kind === "check" || (view.kind === "start" && points.length > 0 && !picking))
@@ -709,7 +714,8 @@ export default function Pilot() {
       <CityMap
         reframe={reframe}
         points={points}
-        area={result}
+        area={editing?.id ? undefined : result}
+        editingId={editing?.id}
         checking={checking}
         selected={selected}
         center={cities[city]}
@@ -721,13 +727,7 @@ export default function Pilot() {
         editing={!!editing || view.kind === "add"}
         cityJump={!!cityBefore}
         onGroup={setOpenGroup}
-        onEdit={(point) => {
-          if (checking) choose(coords(point));
-          else if (editing || view.kind === "add") {
-            setFolded(false);
-            setNotice("Вернитесь к списку, чтобы изменить другую точку.");
-          } else edit(point);
-        }}
+        onEdit={edit}
       >
         {!picking && (
           <button
@@ -864,7 +864,7 @@ export default function Pilot() {
                 )
               ) : view.kind === "edit" ? (
                 <Editor
-                  key={[view.point.id, view.point.latitude, view.point.longitude].join("/")}
+                  key={view.point.id}
                   point={view.point}
                   busy={busy}
                   approx={approx}
@@ -902,11 +902,7 @@ export default function Pilot() {
               )}
             </>
           )}
-          {notice && (
-            <p className="explain" role="status">
-              {notice}
-            </p>
-          )}
+
           {dup && (
             <button className="text" onClick={() => edit(dup)}>
               Открыть существующую точку
