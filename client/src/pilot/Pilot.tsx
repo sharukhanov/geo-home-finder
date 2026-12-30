@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  ArrowUpRight,
+  LocateFixed,
   Bus,
   Car,
   Footprints,
@@ -292,9 +294,13 @@ export default function Pilot() {
     setCity("Москва");
     go(origin);
   }
+  const [reframe, setReframe] = useState(0);
   const [city, setCity] = useState("Москва");
   const [view, setView] = useState<View>(origin);
   const [picking, setPicking] = useState(false);
+  const [tall, setTall] = useState(false);
+  const dragStart = useRef<number>();
+  const swiped = useRef(false);
   const [folded, setFolded] = useState(false);
   const [focusArea, setFocusArea] = useState(true);
   const channel = useRef<BroadcastChannel>();
@@ -408,6 +414,7 @@ export default function Pilot() {
     setOpenGroup([]);
     setNotice("");
     if (!choose) setCityBefore(undefined);
+    setTall(false);
     setView(next);
     setPicking(choose);
     setFolded(false);
@@ -540,14 +547,16 @@ export default function Pilot() {
   const collapsed = folded || picking;
   const intro = (
     <>
-      <h1>{zoneTitle}</h1>
-      <p>
-        Укажите, куда вам нужно добираться и сколько времени вы готовы тратить на дорогу. Мы покажем, где
-        искать жильё.
-      </p>
+      <div className="skyline" aria-hidden="true" />
+      <h1>
+        Где вам будет
+        <br />
+        <span>удобно жить?</span>
+      </h1>
+      <p>Отметьте важные для вас места и задайте время в пути. Мы покажем оптимальную зону проживания.</p>
       <SearchBox city={city} label="Адрес первой точки притяжения" onSelect={choose} onMap={placing} />
       <button className="text example" onClick={() => exampleMode(true)}>
-        Посмотреть пример
+        Посмотреть пример <ArrowUpRight size={17} />
       </button>
     </>
   );
@@ -698,6 +707,7 @@ export default function Pilot() {
         </div>
       </header>
       <CityMap
+        reframe={reframe}
         points={points}
         area={result}
         checking={checking}
@@ -719,6 +729,16 @@ export default function Pilot() {
           } else edit(point);
         }}
       >
+        {!picking && (
+          <button
+            className="recenter"
+            aria-label="Вернуть карту в исходное положение"
+            title="Вернуть карту в исходное положение"
+            onClick={() => setReframe((n) => n + 1)}
+          >
+            <LocateFixed size={21} />
+          </button>
+        )}
         {picking ? (
           <div className="map-prompt">
             Выберите точку на карте<button onClick={cancelPicking}>Отмена</button>
@@ -773,8 +793,35 @@ export default function Pilot() {
           </button>
         </div>
       )}
-      <aside hidden={collapsed} ref={panel} className={initial ? "first" : ""}>
-        <button className="fold" aria-label="Свернуть панель" onClick={() => setFolded(true)}>
+      <aside data-tall={tall} hidden={collapsed} ref={panel} className={initial ? "first" : ""}>
+        <button
+          className="fold"
+          aria-label="Свернуть панель"
+          onPointerDown={(e) => {
+            swiped.current = false;
+            if (!window.matchMedia("(max-width: 860px)").matches) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            dragStart.current = e.clientY;
+          }}
+          onPointerCancel={() => {
+            dragStart.current = undefined;
+          }}
+          onPointerUp={(e) => {
+            if (dragStart.current === undefined) return;
+            const distance = e.clientY - dragStart.current;
+            dragStart.current = undefined;
+            if (Math.abs(distance) < 28) return;
+            swiped.current = true;
+            if (distance > 0 && !tall) setFolded(true);
+            setTall(distance < 0);
+          }}
+          onClick={(e) => {
+            if (!swiped.current || e.detail === 0) {
+              setTall(false);
+              setFolded(true);
+            }
+          }}
+        >
           <ChevronDown size={17} />
         </button>
         <div className="inner" key={view.kind + (initial ? "-first" : "")}>

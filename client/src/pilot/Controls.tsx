@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
+  MapPinned,
   ChevronDown,
   MapPin,
   Search,
@@ -194,7 +195,7 @@ export function SearchBox({
         </small>
       )}
       <button className="primary" onClick={onMap}>
-        <MapPin size={21} />
+        <MapPinned size={20} />
         Выбрать на карте
       </button>
     </section>

@@ -4,6 +4,7 @@ import type { GeocodeResult } from "@/lib/map-utils";
 import { pointColor, type Area, type Point } from "./model";
 
 type Props = {
+  reframe: number;
   children?: React.ReactNode;
   points: Point[];
   area?: Area;
@@ -36,6 +37,7 @@ function pin(text: string, color: string, index?: number | string) {
 export default function CityMap(props: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map>();
+  const lastFrame = useRef(props.reframe);
   const callbacks = useRef(props);
   callbacks.current = props;
   const [unavailable, setUnavailable] = useState(false);
@@ -78,6 +80,8 @@ export default function CityMap(props: Props) {
   useEffect(() => {
     const m = map.current!;
     m.invalidateSize({ animate: false });
+    const resetFrame = props.reframe !== lastFrame.current;
+    lastFrame.current = props.reframe;
     const layer = L.featureGroup().addTo(m);
     // Match the polygon used for point containment even at low zoom.
     const geometryStyle: L.PolylineOptions = { smoothFactor: 0 };
@@ -165,9 +169,9 @@ export default function CityMap(props: Props) {
         ? L.latLng(selected.latitude, selected.longitude)
         : L.latLng(center || [55.746, 37.578]);
       // Keep the user's framing while picking a home or waiting for the new polygons.
-      if (!selected && !props.cityJump && (props.picking || (points.length && !area))) return;
+      if (!selected && !props.cityJump && (props.picking || (points.length && !area && !resetFrame))) return;
       if (selected || !bounds.isValid() || props.cityJump) {
-        const zoom = selected ? (checking ? Math.max(m.getZoom(), 14) : 14) : 12;
+        const zoom = selected ? (checking ? Math.max(m.getZoom(), 14) : 14) : w < 700 ? 11 : 12;
         const pos = m.project(destination, zoom).add([right / 2, 0]);
         m.setView(m.unproject(pos, zoom), zoom, { animate: false });
       } else {
@@ -198,6 +202,7 @@ export default function CityMap(props: Props) {
     collapsed,
     props.cityJump,
     props.picking,
+    props.reframe,
   ]);
   return (
     <div className={"city" + (props.picking ? " picking" : "")}>
