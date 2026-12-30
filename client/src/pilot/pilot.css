@@ -290,14 +290,6 @@
   right: var(--gap);
   left: auto;
 }
-.pilot .provider {
-  position: absolute;
-  bottom: 0;
-  left: 35%;
-  font-size: 11px;
-  background: var(--ink);
-  padding: 2px 6px;
-}
 .pilot .tile-error {
   top: 40%;
 }

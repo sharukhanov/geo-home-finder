@@ -6,7 +6,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
 // No production databases, key, network providers or user locations.
-for (const name of ["DATABASE_URL", "DATA_DIR", "ADMIN_TOKEN", "DGIS_API_KEY", "DGIS_ISOCHRONE_URL"]) {
+for (const name of ["DATABASE_URL", "DATA_DIR", "ADMIN_TOKEN", "DGIS_API_KEY", "DGIS_ISOCHRONE_URL", "FATERA_LIVE_PILOT"]) {
   delete process.env[name];
 }
 const { registerRoutes } = await import("../server/routes");
@@ -144,4 +144,53 @@ test("Отзывы, события и закрытые служебные стр
   await request("feedback/"+id,"PATCH",{userId,comment:"Спасибо"},204);
   await request("events","POST",{userId,name:"zone_shown"},204);
   for (const path of ["feedback","stats","diag"]) await request(path,"GET",undefined,404);
+});
+
+test("Локальный пилот принимает только валидный пример, не меняет личные точки и не подменяет изохроны кругами", async (t) => {
+  const previous = process.env.NODE_ENV;
+  t.after(() => {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+    delete process.env.FATERA_LIVE_PILOT;
+    delete process.env.DGIS_API_KEY;
+    rejectAt = 0;
+  });
+  const { address, userId: unused, ...sample } = point;
+  const examplePoints = [
+    { ...sample, id: -1 },
+    { ...sample, id: -2, longitude: 37.605, transport: "public_transport" },
+  ];
+  const path = "zones/calculate";
+  await request(path, "POST", { examplePoints }, 400);
+  process.env.FATERA_LIVE_PILOT = "1";
+  process.env.NODE_ENV = "development";
+  delete process.env.DGIS_API_KEY;
+  assert.deepEqual(await request("pilot/capabilities"), { livePilot: true, routing: false });
+  const missing = await request(path, "POST", { examplePoints }, 503);
+  assert.equal(missing.zones, undefined);
+  process.env.DGIS_API_KEY = "stub";
+  assert.deepEqual(await request("pilot/capabilities"), { livePilot: true, routing: true });
+  const first = calls.length;
+  for (const invalid of [[], [examplePoints[0], examplePoints[0]], [{ ...sample, id: 1 }],
+    [{ ...sample, id: -1, latitude: 120 }], [{ ...sample, id: -1, travelTimeMinutes: 61 }],
+    Array.from({ length: 21 }, (_, i) => ({ ...sample, id: -i - 1 }))]) {
+    await request(path, "POST", { examplePoints: invalid }, 400);
+  }
+  assert.equal(calls.length, first);
+  const saved = await add({ longitude: 37.7 });
+  const zone = await request(path, "POST", { examplePoints });
+  assert.equal(zone.mode, "isochrone");
+  assert.deepEqual(zone.isochrones.map((item: any) => item.pointId), [-1, -2]);
+  assert.equal(calls.length - first, 2);
+  assert.ok(zone.optimalArea);
+  const check = await request("check-address", "POST", { examplePoints, lat: 55, lng: 37 });
+  assert.deepEqual(check.results.map((item: any) => item.pointId), [-1, -2]);
+  rejectAt = 37.605;
+  const partial = await request(path, "POST", { examplePoints }, 502);
+  assert.deepEqual(partial.failedTransports, ["public_transport"]);
+  assert.equal(partial.zones, undefined);
+  assert.equal((await calculate()).isochrones[0].pointId, saved.id);
+  rejectAt = 37.7;
+  await request(path, "POST", { userId }, 502);
+  await reset();
 });

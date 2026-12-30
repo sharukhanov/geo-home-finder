@@ -7,6 +7,7 @@
     "node": ">=20"
   },
   "scripts": {
+    "design:live": "node --import tsx server/design-live.ts",
     "pilot": "HOST=127.0.0.1 PORT=5193 DATA_DIR=./data/dark-pilot GEOCODER_USER_AGENT='Fatera/1.0 (https://github.com/sharukhanov/geo-home-finder)' NODE_ENV=development node --import tsx server/index.ts",
     "design": "env -u DATABASE_URL -u DGIS_API_KEY HOST=127.0.0.1 PORT=5194 DATA_DIR=./data/deslop-preview GEOCODER_USER_AGENT='Fatera/1.0 (https://github.com/sharukhanov/geo-home-finder)' NODE_ENV=development node --import tsx server/index.ts",
     "dev": "NODE_ENV=development tsx server/index.ts",

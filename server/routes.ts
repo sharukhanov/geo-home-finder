@@ -245,6 +245,28 @@ const feedbackLimiter = rateLimit({
 // Keeps one anonymous browser from filling the database.
 const MAX_POINTS_PER_USER = 20;
 
+// The live pilot can calculate a temporary example without writing it to a user's points.
+const exampleSchema = z.array(
+  insertAttractionPointSchema.omit({ userId: true, address: true }).extend({
+    id: z.number().int().negative(),
+  }),
+).min(1).max(MAX_POINTS_PER_USER).refine(
+  points => new Set(points.map(p => p.id)).size === points.length,
+);
+
+function livePilot() {
+  return process.env.FATERA_LIVE_PILOT === "1" && process.env.NODE_ENV === "development";
+}
+
+async function routingPoints(req: Request) {
+  if (req.body.examplePoints === undefined) {
+    return storage.getAttractionPoints(req.body.userId || "default-user");
+  }
+  if (!livePilot()) return [];
+  const parsed = exampleSchema.safeParse(req.body.examplePoints);
+  return parsed.success ? parsed.data : [];
+}
+
 export async function registerRoutes(app: Express): Promise<Server> {
   app.use("/api", perIpCeiling, generalLimiter);
   app.use("/api/zones/calculate", expensivePerIpCeiling, expensiveLimiter);
@@ -252,7 +274,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use("/api/feedback", feedbackLimiter);
 
   app.get("/api/pilot/capabilities", (_req, res) => {
-    res.json({ routing: routingProvider.isAvailable() });
+    res.json({ routing: routingProvider.isAvailable(), livePilot: livePilot() });
   });
 
   // Get attraction points for a user
@@ -374,7 +396,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userId = req.body.userId || "default-user";
 
-      const points = await storage.getAttractionPoints(userId);
+      const points = await routingPoints(req);
       if (points.length === 0) {
         return res.status(400).json({ message: "No attraction points found" });
       }
@@ -402,8 +424,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
           failedTransports = Array.from(new Set(result.failures.map((f) => f.transport)));
           console.warn("Isochrone unavailable for", failedTransports);
         } catch (err) {
-          console.error("Isochrone error; falling back to approximate mode:", err);
+          console.error("Isochrone calculation failed");
         }
+      }
+
+      if (livePilot()) {
+        return res.status(routingProvider.isAvailable() ? 502 : 503).json({
+          message: "Изохроны 2ГИС недоступны", failedTransports,
+        });
       }
 
       // Fallback: approximate circle-based zones (persisted so they survive reload).
@@ -593,14 +621,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Check a specific candidate address: real travel time to each place.
   app.post("/api/check-address", async (req, res) => {
     try {
-      const userId = req.body.userId || "default-user";
       const { lat, lng } = req.body;
       if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) {
         return res.status(400).json({ message: "Invalid coordinates" });
       }
 
-      const points = await storage.getAttractionPoints(userId);
+      const points = await routingPoints(req);
       if (!points.length) return res.status(400).json({ message: "Добавьте место" });
+      if (livePilot() && !routingProvider.isAvailable()) {
+        return res.status(503).json({ message: "Маршруты 2ГИС недоступны" });
+      }
       const results = await Promise.all(
         points.map(async (point) => {
           const minutes = await travelTimeMinutes(

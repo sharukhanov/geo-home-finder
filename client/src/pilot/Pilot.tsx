@@ -58,6 +58,18 @@ const transportIcons: Record<string, typeof Car> = {
 };
 const origin: View = { kind: "start" };
 
+type Capabilities = { routing: boolean; livePilot: boolean };
+class TooManyRequests extends Error {}
+
+function routingBody(points: Point[]) {
+  // Example IDs are always negative, saved points have database-assigned positive IDs.
+  return points[0]?.id < 0
+    ? {
+        examplePoints: points.map(({ address, ...point }) => point),
+      }
+    : { userId: getUserId() };
+}
+
 async function json<T>(url: string, signal: AbortSignal, body?: object): Promise<T> {
   const response = await fetch(
     url,
@@ -70,7 +82,11 @@ async function json<T>(url: string, signal: AbortSignal, body?: object): Promise
         }
       : { signal },
   );
-  if (!response.ok) throw Error();
+  if (!response.ok) {
+    if (response.status === 429)
+      throw new TooManyRequests("Слишком много расчётов. Попробуйте через пару минут.");
+    throw Error("Запрос не выполнен");
+  }
   return response.json();
 }
 
@@ -93,7 +109,7 @@ function Check({
     queryFn: async ({ signal }) => {
       if (approx) return points.map((p) => ({ pointId: p.id, minutes: previewMinutes(p, address) }));
       const data = await json<{ results: Journey[] }>("/api/check-address", signal, {
-        userId: getUserId(),
+        ...routingBody(points),
         lat: address.latitude,
         lng: address.longitude,
       });
@@ -150,7 +166,8 @@ export default function Pilot() {
   const config = useQuery({
     queryKey: ["pilot-settings"],
     retry: false,
-    queryFn: ({ signal }) => json<{ routing: boolean }>("/api/pilot/capabilities", signal),
+    queryFn: ({ signal }) => json<Capabilities>("/api/pilot/capabilities", signal),
+    refetchInterval: ({ state }) => (state.data?.livePilot && !state.data.routing ? 5000 : false),
   });
   const [demo, setDemo] = useState<Point[] | null>(() =>
     new URLSearchParams(location.search).get("example") === "1" ? examples : null,
@@ -178,18 +195,19 @@ export default function Pilot() {
   const help = useRef<HTMLDialogElement>(null);
   const panel = useRef<HTMLElement>(null);
   const points = demo ?? saved.data ?? empty;
-  const approx = !!demo || !config.data?.routing;
-  const ready = !!demo || !!(saved.data && config.data);
+  const missingKey = config.data?.livePilot && !config.data.routing;
+  const approx = !config.data?.livePilot && (!!demo || !config.data?.routing);
+  const ready = !!(config.data && (demo || saved.data));
   const [retry, setRetry] = useState(0);
   const area = useQuery({
     queryKey: ["pilot-area", points, approx, retry],
-    enabled: ready && points.length > 0,
+    enabled: ready && !missingKey && points.length > 0,
     gcTime: 0,
     retry: false,
     queryFn: async ({ signal }) => {
       if (approx) return previewArea(points);
-      const data = await json<CalculateResponse>("/api/zones/calculate", signal, { userId });
-      if (data.mode !== "isochrone") throw Error();
+      const data = await json<CalculateResponse>("/api/zones/calculate", signal, routingBody(points));
+      if (data.mode !== "isochrone") throw Error("Изохроны недоступны");
       track("zone_shown", { mode: data.mode, places: points.length, hasArea: !!data.optimalArea });
       return data;
     },
@@ -284,13 +302,17 @@ export default function Pilot() {
   const showContours = points.length > 1 && (!canCompare || !focusArea);
   const limiting = approx && canCompare ? containedPoint(points) : undefined;
   useEffect(() => setFocusArea(false), [points.length]);
-  const status = area.isError
-    ? "Расчёт недоступен"
-    : !result
-      ? "Рассчитываем зону…"
-      : !result.optimalArea
-        ? "Подходящей зоны пока нет"
-        : zoneTitle;
+  const status = missingKey
+    ? "Нужен ключ 2ГИС"
+    : area.isError
+      ? area.error instanceof TooManyRequests
+        ? area.error.message
+        : "Не удалось получить все изохроны 2ГИС"
+      : !result
+        ? "Рассчитываем зону…"
+        : !result.optimalArea
+          ? "Подходящей зоны пока нет"
+          : zoneTitle;
   const placing = () => go(view, true);
   const initial = view.kind === "start" && !points.length;
   const collapsed = folded || picking;
@@ -389,7 +411,7 @@ export default function Pilot() {
         <Plus size={19} />
         Добавить точку притяжения
       </button>
-      <button className="text" onClick={() => go({ kind: "check" })}>
+      <button className="text" disabled={missingKey} onClick={() => go({ kind: "check" })}>
         <Search size={17} />
         Проверить адрес
       </button>
@@ -472,7 +494,7 @@ export default function Pilot() {
           </div>
         ) : (
           <>
-            {view.kind === "start" && !!points.length && (
+            {view.kind === "start" && (missingKey || (ready && !!points.length)) && (
               <div className="map-status" role="status">
                 <div>
                   {result?.optimalArea && <i />}
@@ -481,7 +503,9 @@ export default function Pilot() {
                 {result && !result.optimalArea && (
                   <span className="advice">Увеличьте время или смените транспорт</span>
                 )}
+                {missingKey && <span>Сохраните DGIS_API_KEY в .env.local</span>}
                 {approx && <span>Оценка по прямой без учёта дорог</span>}
+                {!approx && result && <span>По данным 2ГИС</span>}
               </div>
             )}
             {view.kind === "start" && canCompare && (
@@ -498,7 +522,6 @@ export default function Pilot() {
             )}
           </>
         )}
-        {!!points.length && !approx && <span className="provider">Маршруты 2ГИС</span>}
       </CityMap>
       <aside hidden={collapsed} ref={panel} className={initial ? "first" : ""}>
         <button className="fold" aria-label="Свернуть панель" onClick={() => setFolded(true)}>
