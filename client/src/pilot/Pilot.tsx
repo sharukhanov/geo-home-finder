@@ -2,6 +2,8 @@ import { journeyKey, nextServiceDay } from "@shared/journey";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Trees,
+  ChevronRight,
   ArrowLeft,
   ArrowUpRight,
   LocateFixed,
@@ -23,6 +25,7 @@ import { track, trackOnce } from "@/lib/track";
 import { TRANSPORT_CHOICES } from "@/lib/point-types";
 import type { GeocodeResult } from "@/lib/map-utils";
 import type { CalculateResponse } from "@/lib/geo-types";
+import Amenities from "./Amenities";
 import Guide from "./Guide";
 import {
   sameDestination,
@@ -104,6 +107,8 @@ export default function Pilot() {
   const [demo, setDemo] = useState<Point[] | null>(() =>
     new URLSearchParams(location.search).get("example") === "1" ? examples : null,
   );
+  const [cityMap, setMap] = useState<import("leaflet").Map>();
+  const [explore, setExplore] = useState<string>();
   const [expanded, setExpanded] = useState(false);
   function exampleMode(enabled: boolean) {
     const url = new URL(location.href);
@@ -230,6 +235,7 @@ export default function Pilot() {
     setOpenGroup([]);
 
     setTall(false);
+    setExplore(undefined);
     setView(next);
     setPicking(choose);
     setFolded(false);
@@ -344,6 +350,21 @@ export default function Pilot() {
   const editing = view.kind === "edit" ? view.point : undefined;
   const selected = editing ? coords(editing) : undefined;
   const result = area.data;
+  const browsing = !!(
+    explore === signature &&
+    cityMap &&
+    result?.optimalArea &&
+    view.kind === "start" &&
+    !picking
+  );
+  useEffect(() => {
+    if (!browsing) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !help.current?.open) setExplore(undefined);
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [browsing]);
   const canCompare = points.length > 1 && !!result?.optimalArea;
   const showContours = points.length > 1 && (!canCompare || !focusArea);
   const limiting = approx && canCompare ? containedPoint(points) : undefined;
@@ -390,6 +411,21 @@ export default function Pilot() {
           Добавить
         </button>
       </div>
+      {result?.optimalArea && cityMap && (
+        <button
+          className="poi-launch"
+          onClick={() => {
+            setFocusArea(true);
+            setTall(false);
+            setExplore(signature);
+            panel.current?.scrollTo(0, 0);
+          }}
+        >
+          <Trees size={20} />
+          Что есть в этой зоне?
+          <ChevronRight size={17} />
+        </button>
+      )}
       {(expanded ? points : points.slice(0, 4)).map((p, i) => {
         const Transport = transportIcons[p.transport] || Bus;
         return (
@@ -502,6 +538,8 @@ export default function Pilot() {
         </div>
       </header>
       <CityMap
+        onReady={setMap}
+        browsing={browsing}
         reframe={reframe}
         points={points}
         area={editing?.id ? undefined : result}
@@ -509,7 +547,7 @@ export default function Pilot() {
         selected={selected}
         picking={picking}
         preview={approx}
-        showContours={showContours}
+        showContours={!browsing && showContours}
         collapsed={collapsed}
         onPick={choose}
         editing={!!editing || view.kind === "add"}
@@ -532,7 +570,7 @@ export default function Pilot() {
           </div>
         ) : (
           <>
-            {view.kind === "start" && (missingKey || (ready && !!points.length)) && (
+            {!browsing && view.kind === "start" && (missingKey || (ready && !!points.length)) && (
               <div className="map-status" role="status">
                 <div>
                   {result?.optimalArea && <i />}
@@ -559,7 +597,7 @@ export default function Pilot() {
                 )}
               </div>
             )}
-            {view.kind === "start" && canCompare && (
+            {!browsing && view.kind === "start" && canCompare && (
               <button
                 className="focus-area"
                 aria-pressed={showContours}
@@ -591,108 +629,125 @@ export default function Pilot() {
           </button>
         </div>
       )}
-      <aside data-tall={tall} hidden={collapsed} ref={panel} className={initial ? "first" : ""}>
-        <button
-          className="fold"
-          aria-label="Свернуть панель"
-          onPointerDown={(e) => {
-            swiped.current = false;
-            if (!window.matchMedia("(max-width: 860px)").matches) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            dragStart.current = e.clientY;
-          }}
-          onPointerCancel={() => {
-            dragStart.current = undefined;
-          }}
-          onPointerUp={(e) => {
-            if (dragStart.current === undefined) return;
-            const distance = e.clientY - dragStart.current;
-            dragStart.current = undefined;
-            if (Math.abs(distance) < 28) return;
-            swiped.current = true;
-            if (distance > 0 && !tall) setFolded(true);
-            setTall(distance < 0);
-          }}
-          onClick={(e) => {
-            if (!swiped.current || e.detail === 0) {
-              setTall(false);
-              setFolded(true);
-            }
-          }}
-        >
-          <ChevronDown size={17} />
-        </button>
-        <div className="inner" key={view.kind + (initial ? "-first" : "")}>
-          {!ready ? (
-            saved.isError || config.isError ? (
-              <button
-                className="outline"
-                onClick={() => {
-                  saved.refetch();
-                  config.refetch();
-                }}
-              >
-                Повторить загрузку
-              </button>
-            ) : (
-              <div className="loading" role="status" aria-label="Загружаем точки">
-                <i />
-                <i />
-                <i />
-              </div>
-            )
-          ) : (
-            <>
-              {view.kind !== "start" && (
-                <button
-                  className="back"
-                  onClick={() =>
-                    go(view.kind === "add" && view.draft ? { kind: "edit", point: view.draft } : origin)
-                  }
-                >
-                  <ArrowLeft size={17} />
-                  Назад
-                </button>
-              )}
-              {view.kind === "start" ? (
-                initial ? (
-                  intro
+      <aside
+        data-tall={tall}
+        hidden={collapsed}
+        ref={panel}
+        className={browsing ? "poi-panel" : initial ? "first" : ""}
+      >
+        {browsing && cityMap && result?.optimalArea ? (
+          <Amenities
+            key={signature}
+            area={result.optimalArea}
+            map={cityMap}
+            reframe={() => setReframe((n) => n + 1)}
+            close={() => setExplore(undefined)}
+          />
+        ) : (
+          <>
+            <button
+              className="fold"
+              aria-label="Свернуть панель"
+              onPointerDown={(e) => {
+                swiped.current = false;
+                if (!window.matchMedia("(max-width: 860px)").matches) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                dragStart.current = e.clientY;
+              }}
+              onPointerCancel={() => {
+                dragStart.current = undefined;
+              }}
+              onPointerUp={(e) => {
+                if (dragStart.current === undefined) return;
+                const distance = e.clientY - dragStart.current;
+                dragStart.current = undefined;
+                if (Math.abs(distance) < 28) return;
+                swiped.current = true;
+                if (distance > 0 && !tall) setFolded(true);
+                setTall(distance < 0);
+              }}
+              onClick={(e) => {
+                if (!swiped.current || e.detail === 0) {
+                  setTall(false);
+                  setFolded(true);
+                }
+              }}
+            >
+              <ChevronDown size={17} />
+            </button>
+            <div className="inner" key={view.kind + (initial ? "-first" : "")}>
+              {!ready ? (
+                saved.isError || config.isError ? (
+                  <button
+                    className="outline"
+                    onClick={() => {
+                      saved.refetch();
+                      config.refetch();
+                    }}
+                  >
+                    Повторить загрузку
+                  </button>
                 ) : (
-                  list
+                  <div className="loading" role="status" aria-label="Загружаем точки">
+                    <i />
+                    <i />
+                    <i />
+                  </div>
                 )
-              ) : view.kind === "edit" ? (
-                <Editor
-                  key={view.point.id}
-                  point={view.point}
-                  busy={busy}
-                  approx={approx}
-                  save={(p) => change("save", p)}
-                  remove={() => change("delete", view.point)}
-                  changeAddress={(draft) => go({ kind: "add", draft })}
-                />
               ) : (
                 <>
-                  <h2>
-                    {view.kind === "add" && view.draft ? "Изменить адрес" : "Добавить точку притяжения"}
-                  </h2>
+                  {view.kind !== "start" && (
+                    <button
+                      className="back"
+                      onClick={() =>
+                        go(view.kind === "add" && view.draft ? { kind: "edit", point: view.draft } : origin)
+                      }
+                    >
+                      <ArrowLeft size={17} />
+                      Назад
+                    </button>
+                  )}
+                  {view.kind === "start" ? (
+                    initial ? (
+                      intro
+                    ) : (
+                      list
+                    )
+                  ) : view.kind === "edit" ? (
+                    <Editor
+                      key={view.point.id}
+                      point={view.point}
+                      busy={busy}
+                      approx={approx}
+                      save={(p) => change("save", p)}
+                      remove={() => change("delete", view.point)}
+                      changeAddress={(draft) => go({ kind: "add", draft })}
+                    />
+                  ) : (
+                    <>
+                      <h2>
+                        {view.kind === "add" && view.draft ? "Изменить адрес" : "Добавить точку притяжения"}
+                      </h2>
 
-                  <SearchBox label="Адрес точки притяжения" onSelect={choose} onMap={placing} />
+                      <SearchBox label="Адрес точки притяжения" onSelect={choose} onMap={placing} />
+                    </>
+                  )}
                 </>
               )}
-            </>
-          )}
 
-          {dup && (
-            <button className="text" onClick={() => edit(dup)}>
-              Открыть существующую точку
-            </button>
-          )}
-          {error && (
-            <p className="warn" role="alert">
-              {error}
-            </p>
-          )}
-        </div>
+              {dup && (
+                <button className="text" onClick={() => edit(dup)}>
+                  Открыть существующую точку
+                </button>
+              )}
+              {error && (
+                <p className="warn" role="alert">
+                  {error}
+                </p>
+              )}
+            </div>
+          </>
+        )}
       </aside>
       <Guide dialog={help} approx={approx} />
     </div>

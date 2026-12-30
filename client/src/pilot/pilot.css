@@ -1477,3 +1477,169 @@
     display: inline;
   }
 }
+
+.pilot .poi-launch {
+  background: #193d40;
+  color: var(--mint);
+  width: 100%;
+  border-radius: 12px;
+  padding: 0 14px;
+  min-height: 46px;
+  font-weight: 600;
+  justify-content: flex-start;
+  margin: 0 0 16px;
+}
+.pilot .poi-launch:hover {
+  background: #205053;
+}
+.pilot .poi-launch svg:last-child {
+  margin-left: auto;
+}
+.pilot .poi-panel {
+  top: auto;
+  bottom: var(--gap);
+}
+.pilot .amenities {
+  padding: 18px 22px 22px;
+}
+.pilot .amenities-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.pilot .amenities-heading h2 {
+  margin: 0;
+  font-size: 22px;
+}
+.pilot .amenities-heading button {
+  width: 40px;
+  color: var(--muted);
+  margin-right: -8px;
+}
+.pilot .poi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.pilot .poi-grid button {
+  background: var(--surface);
+  min-height: 52px;
+  font-weight: 500;
+  justify-content: flex-start;
+  text-align: left;
+  border-radius: 11px;
+  padding: 6px 10px;
+  gap: 7px;
+  font-size: 14px;
+  line-height: 1.15;
+}
+.pilot .poi-grid svg {
+  color: #a7c7d7;
+}
+.pilot .poi-grid b {
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+.pilot .poi-grid [aria-pressed="true"] {
+  background: #60edc0;
+  color: #091c24;
+}
+.pilot .poi-grid [aria-pressed="true"] svg {
+  color: inherit;
+}
+.pilot .poi-info {
+  font-size: 14px;
+  min-height: 42px;
+  margin: 14px 0 6px;
+}
+.pilot .poi-info button {
+  display: inline;
+  color: var(--mint);
+  min-height: 28px;
+  text-decoration: underline;
+}
+.pilot .amenities small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pilot .amenities a {
+  text-decoration: underline;
+}
+.pilot .map .poi-marker span {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  background: #ffe5a7;
+  border: 2px solid #142634;
+  color: #0a1a29;
+  box-shadow: 0 2px 6px #05131ebb;
+  border-radius: 50%;
+  font-weight: 740;
+  font-size: 14px;
+}
+.pilot .map .poi-marker:hover span,
+.pilot .map .poi-marker:focus span {
+  background: white;
+}
+.pilot .map .poi-description .leaflet-popup-content-wrapper,
+.pilot .map .poi-description .leaflet-popup-tip {
+  background: #102433;
+  color: white;
+}
+.pilot .map .poi-description .leaflet-popup-content {
+  margin: 14px 26px 14px 16px;
+  max-height: 130px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.pilot .map .poi-description small {
+  color: #ffe5a7;
+}
+.pilot .map .poi-description strong {
+  display: block;
+  margin-top: 3px;
+}
+@media (max-width: 860px) {
+  .pilot .poi-launch {
+    margin: 0 0 10px;
+    min-height: 42px;
+    font-size: 14px;
+  }
+  .pilot .poi-panel {
+    bottom: auto;
+    max-height: 54dvh;
+  }
+  .pilot .amenities {
+    padding: 10px 15px max(14px, env(safe-area-inset-bottom));
+    max-width: 570px;
+    margin: auto;
+  }
+  .pilot .amenities-heading {
+    margin-bottom: 7px;
+  }
+  .pilot .amenities-heading h2 {
+    font-size: 20px;
+  }
+  .pilot .poi-grid button {
+    min-height: 44px;
+    font-size: 13px;
+    padding: 5px 8px;
+    gap: 6px;
+  }
+  .pilot .poi-info {
+    font-size: 13px;
+    min-height: 38px;
+    margin: 10px 0 3px;
+  }
+}
+@media (max-width: 365px) {
+  .pilot .poi-grid button {
+    font-size: 12px;
+    padding: 5px 6px;
+    gap: 4px;
+  }
+}

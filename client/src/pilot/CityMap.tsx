@@ -5,6 +5,8 @@ import type { GeocodeResult } from "@/lib/map-utils";
 import { pointColor, type Area, type Point } from "./model";
 
 type Props = {
+  onReady: (map: L.Map) => void;
+  browsing: boolean;
   reframe: number;
   children?: React.ReactNode;
   points: Point[];
@@ -52,6 +54,7 @@ export default function CityMap(props: Props) {
       attributionControl: true,
       zoomSnap: 0.1,
     }).setView([55.746, 37.578], 12));
+    props.onReady(m);
     m.attributionControl.setPrefix(false);
     L.control.zoom({ position: "bottomleft", zoomInTitle: "Приблизить", zoomOutTitle: "Отдалить" }).addTo(m);
     const tiles = L.tileLayer(
@@ -69,12 +72,15 @@ export default function CityMap(props: Props) {
     });
     tiles.on("tileload", () => setUnavailable(false));
     const cleanupVector = addVector(m, tiles, setVector);
-    m.on("click", ({ latlng: { lat, lng } }) =>
-      callbacks.current.onPick({
-        latitude: lat,
-        longitude: lng,
-        displayName: lat.toFixed(5) + ", " + lng.toFixed(5),
-      }),
+    m.on(
+      "click",
+      ({ latlng: { lat, lng } }) =>
+        !callbacks.current.browsing &&
+        callbacks.current.onPick({
+          latitude: lat,
+          longitude: lng,
+          displayName: lat.toFixed(5) + ", " + lng.toFixed(5),
+        }),
     );
     return () => {
       cleanupVector();
@@ -132,7 +138,7 @@ export default function CityMap(props: Props) {
     const middle = L.latLngBounds(points.map((p) => L.latLng(p.latitude, p.longitude)));
     const groups = new Map<string, Point[]>();
     points.forEach((p) => {
-      if (p.id === props.editingId) return;
+      if (props.browsing || p.id === props.editingId) return;
       const key = p.latitude.toFixed(5) + "," + p.longitude.toFixed(5);
       groups.set(key, [...(groups.get(key) ?? []), p]);
     });
@@ -171,7 +177,7 @@ export default function CityMap(props: Props) {
       }).addTo(layer);
     }
     const bounds =
-      !showContours && area?.optimalArea && points.length > 1
+      !showContours && area?.optimalArea && (points.length > 1 || props.browsing)
         ? L.geoJSON(area.optimalArea).getBounds()
         : layer.getBounds();
     // The map extends under the floating panel. Only fit into unobstructed space.
@@ -206,7 +212,7 @@ export default function CityMap(props: Props) {
         const narrow = w - right < 570;
         m.fitBounds(bounds, {
           animate: false,
-          paddingTopLeft: [narrow ? 16 : 56, Math.min(narrow ? 109 : 128, h * 0.35)],
+          paddingTopLeft: [narrow ? 16 : 56, Math.min(props.browsing ? 60 : narrow ? 109 : 128, h * 0.35)],
           paddingBottomRight: [right + (narrow ? 20 : 52), Math.min(narrow ? 83 : 98, h * 0.23)],
           maxZoom: showContours ? 14 : 16,
         });
@@ -226,6 +232,7 @@ export default function CityMap(props: Props) {
     preview,
     showContours,
     collapsed,
+    props.browsing,
     props.picking,
     props.reframe,
     props.editing,
