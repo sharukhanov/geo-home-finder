@@ -6,7 +6,7 @@ import type { CalculateResponse } from "../lib/geo-types";
 
 export type Point = Omit<AttractionPoint, "userId" | "createdAt">;
 export type Area = Extract<CalculateResponse, { mode: "isochrone" }>;
-export type Journey = { pointId: number; minutes: number | null };
+export type Journey = { pointId: number; minutes: number | null; departure?: string; limited?: boolean };
 export const zoneTitle = "Оптимальная зона проживания";
 
 export const examples: Point[] = [
@@ -18,7 +18,7 @@ export const examples: Point[] = [
     latitude: 55.7483,
     longitude: 37.5405,
     transport: "driving",
-    travelTimeMinutes: 15,
+    travelTimeMinutes: 30,
     arrivalHour: 9,
   },
   {
@@ -29,7 +29,7 @@ export const examples: Point[] = [
     latitude: 55.7033,
     longitude: 37.5302,
     transport: "public_transport",
-    travelTimeMinutes: 20,
+    travelTimeMinutes: 45,
     arrivalHour: 10,
   },
   {
@@ -40,7 +40,7 @@ export const examples: Point[] = [
     latitude: 55.7297,
     longitude: 37.6014,
     transport: "public_transport",
-    travelTimeMinutes: 20,
+    travelTimeMinutes: 30,
     arrivalHour: 19,
   },
 ];
@@ -139,4 +139,60 @@ export function previewArea(points: Point[]): Area {
     optimalArea: intersection.length ? poly(intersection) : null,
     isochrones: points.map((p, i) => ({ pointId: p.id, name: p.name, geometry: poly([rings[i]]) })),
   };
+}
+
+export function inZone(shape: MultiPolygon | null | undefined, point: GeocodeResult) {
+  const { latitude: y, longitude: x } = point;
+  return !!shape?.coordinates.some((poly) => {
+    let inside = false;
+    for (const ring of poly) {
+      for (let i = 1; i < ring.length; i++) {
+        const [ax, ay] = ring[i - 1],
+          [bx, by] = ring[i];
+        if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+      }
+    }
+    return inside;
+  });
+}
+
+export function sameDestination(a: Point, b: Point) {
+  return (
+    a.id !== b.id &&
+    a.name.trim().toLowerCase() === b.name.trim().toLowerCase() &&
+    a.transport === b.transport &&
+    a.travelTimeMinutes === b.travelTimeMinutes &&
+    a.arrivalHour === b.arrivalHour &&
+    Math.abs(a.latitude - b.latitude) < 0.00001 &&
+    Math.abs(a.longitude - b.longitude) < 0.00001
+  );
+}
+
+export function relevantPlaces(items: GeocodeResult[], text: string, city: string) {
+  const terms =
+    text
+      .toLowerCase()
+      .replace(/ё/g, "е")
+      .match(/[а-яa-z0-9]+/g) || [];
+  const words = terms.filter(
+    (t) => t.length >= 3 && !["улица", "проспект", "дом", "москва", "троицк", "коммунарка"].includes(t),
+  );
+  const byCity = (p: GeocodeResult) => Number(normalize(p.displayName).includes(normalize(city)));
+  return items
+    .filter((p) => {
+      const label = normalize(p.displayName);
+      if (terms.length > 1 && ["москва", "троицк", "коммунарка"].includes(label)) return false;
+      return !words.length || words.some((t) => label.includes(t.slice(0, Math.max(3, t.length - 1))));
+    })
+    .sort((a, b) => byCity(b) - byCity(a));
+}
+
+export function routeVerdict(points: Point[], results: Journey[] | undefined, inside?: boolean) {
+  const rows = points.map((p) => ({ p, n: results?.find((r) => r.pointId === p.id)?.minutes ?? null }));
+  const known = rows.filter((r) => r.n !== null).length;
+  const good = rows.filter(({ n, p }) => n !== null && n <= p.travelTimeMinutes).length;
+  const exceeded = known > good;
+  const verdict = exceeded ? "over" : known === points.length && known > 0 ? "ok" : "unknown";
+  const mismatch = (inside === true && exceeded) || (inside === false && verdict === "ok");
+  return { rows, known, good, verdict, mismatch };
 }

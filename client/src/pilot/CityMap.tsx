@@ -13,12 +13,15 @@ type Props = {
   preview: boolean;
   showContours: boolean;
   collapsed: boolean;
+  editing: boolean;
+  cityJump: boolean;
+  onGroup: (points: Point[]) => void;
   onPick: (point: GeocodeResult) => void;
   onEdit: (point: Point) => void;
   center?: [number, number];
 };
 
-function pin(text: string, color: string, index?: number) {
+function pin(text: string, color: string, index?: number | string) {
   const node = document.createElement("div");
   node.className = "pin-content";
   node.style.setProperty("--pin", color);
@@ -76,10 +79,13 @@ export default function CityMap(props: Props) {
     const m = map.current!;
     m.invalidateSize({ animate: false });
     const layer = L.featureGroup().addTo(m);
+    // Match the polygon used for point containment even at low zoom.
+    const geometryStyle: L.PolylineOptions = { smoothFactor: 0 };
     if (area?.optimalArea) {
       L.geoJSON(area.optimalArea, {
         interactive: false,
         style: {
+          ...geometryStyle,
           color: "#50f1bd",
           weight: 3,
           fillOpacity: 0.39,
@@ -95,6 +101,7 @@ export default function CityMap(props: Props) {
         L.geoJSON(geometry, {
           interactive: false,
           style: {
+            ...geometryStyle,
             weight: 1.8,
             opacity: 0.86,
             color,
@@ -106,19 +113,36 @@ export default function CityMap(props: Props) {
       });
     }
     const middle = L.latLngBounds(points.map((p) => L.latLng(p.latitude, p.longitude)));
-    points.forEach((point, i) => {
+    const groups = new Map<string, Point[]>();
+    points.forEach((p) => {
+      const key = p.latitude.toFixed(5) + "," + p.longitude.toFixed(5);
+      groups.set(key, [...(groups.get(key) ?? []), p]);
+    });
+    groups.forEach((group) => {
+      const point = group[0],
+        i = points.indexOf(point);
+      const multiple = group.length > 1;
+      const title = multiple
+        ? "Точки по этому адресу — " + group.map((p) => p.name).join(", ")
+        : "Изменить точку " + point.name;
       const marker = L.marker([point.latitude, point.longitude], {
-        icon: pin(point.name, pointColor(i), i + 1),
-        title: "Изменить точку " + point.name,
+        icon: multiple
+          ? pin("Точек — " + group.length, "#c0d8e6", "×" + group.length)
+          : pin(point.name, pointColor(i), i + 1),
+        title,
         alt: point.name,
       }).addTo(layer);
       if (point.longitude < middle.getCenter().lng) marker.getElement()?.classList.add("label-left");
-      marker.getElement()?.setAttribute("aria-label", "Изменить точку " + point.name);
-      marker.on("click", () => callbacks.current.onEdit(point));
+      marker.getElement()?.setAttribute("aria-label", title);
+      marker.on("click", () => {
+        const cb = callbacks.current;
+        if (multiple && !cb.checking && !cb.editing) cb.onGroup(group);
+        else cb.onEdit(point);
+      });
     });
     if (selected) {
       L.marker([selected.latitude, selected.longitude], {
-        icon: pin(checking ? "Адрес" : "Выбрано", "#65eac1"),
+        icon: pin(checking ? "Адрес" : "Выбрано", checking ? "var(--address-color, #b6c6d6)" : "#65eac1"),
         interactive: false,
         keyboard: false,
         zIndexOffset: 2000,
@@ -140,16 +164,18 @@ export default function CityMap(props: Props) {
       const destination = selected
         ? L.latLng(selected.latitude, selected.longitude)
         : L.latLng(center || [55.746, 37.578]);
-      if (selected || !bounds.isValid() || (callbacks.current.picking && center)) {
-        const zoom = selected ? 14 : 12;
+      // Keep the user's framing while picking a home or waiting for the new polygons.
+      if (!selected && !props.cityJump && (props.picking || (points.length && !area))) return;
+      if (selected || !bounds.isValid() || props.cityJump) {
+        const zoom = selected ? (checking ? Math.max(m.getZoom(), 14) : 14) : 12;
         const pos = m.project(destination, zoom).add([right / 2, 0]);
         m.setView(m.unproject(pos, zoom), zoom, { animate: false });
       } else {
         const narrow = w - right < 570;
         m.fitBounds(bounds, {
           animate: false,
-          paddingTopLeft: [narrow ? 16 : 56, Math.min(narrow ? 83 : 92, h * 0.25)],
-          paddingBottomRight: [right + (narrow ? 20 : 52), Math.min(narrow ? 72 : 50, h * 0.2)],
+          paddingTopLeft: [narrow ? 16 : 56, Math.min(narrow ? 109 : 128, h * 0.35)],
+          paddingBottomRight: [right + (narrow ? 20 : 52), Math.min(narrow ? 83 : 98, h * 0.23)],
           maxZoom: showContours ? 14 : 16,
         });
       }
@@ -161,7 +187,18 @@ export default function CityMap(props: Props) {
       observer.disconnect();
       layer.remove();
     };
-  }, [points, area, selected, checking, preview, center, showContours, collapsed]);
+  }, [
+    points,
+    area,
+    selected,
+    checking,
+    preview,
+    center,
+    showContours,
+    collapsed,
+    props.cityJump,
+    props.picking,
+  ]);
   return (
     <div className={"city" + (props.picking ? " picking" : "")}>
       <svg aria-hidden className="map-filter" width="0" height="0">

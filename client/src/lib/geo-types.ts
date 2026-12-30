@@ -13,6 +13,8 @@ export interface IsochroneFeature {
 export type CalculateResponse =
   | {
       mode: "isochrone";
+      serviceDay?: string;
+      journeyKey?: string;
       isochrones: IsochroneFeature[];
       optimalArea: MultiPolygon | null;
       districts: string[];

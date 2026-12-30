@@ -10,6 +10,7 @@
 import polygonClipping from "polygon-clipping";
 import type { MultiPolygon } from "geojson";
 import { routingProvider, type Transport } from "./providers";
+import { nextServiceDay } from "@shared/journey";
 
 export type { Transport };
 
@@ -50,6 +51,7 @@ export async function computeOptimalArea(
     arrivalHour: number;
     transport: string;
   }>,
+  serviceDay = nextServiceDay(),
 ): Promise<OptimalAreaOutcome> {
   if (!routingProvider.isAvailable()) {
     return {
@@ -75,6 +77,7 @@ export async function computeOptimalArea(
         durationSec: point.travelTimeMinutes * 60,
         transport: (point.transport as Transport) || "public_transport",
         arrivalHour: point.arrivalHour,
+        serviceDay,
       });
       const transport = (point.transport as Transport) || "public_transport";
       return geometry

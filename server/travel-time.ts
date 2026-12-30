@@ -2,7 +2,7 @@
 // candidate address, as opposed to the isochrone area approximation.
 // The engine behind it is chosen in server/providers/.
 
-import { routingProvider, type GeoPoint, type Transport } from "./providers";
+import { ProviderLimitError, routingProvider, type GeoPoint, type Transport } from "./providers";
 
 export type { GeoPoint };
 
@@ -11,6 +11,7 @@ export async function travelTimeMinutes(
   from: GeoPoint,
   to: GeoPoint,
   transport: string,
+  departure: string,
 ): Promise<number | null> {
   if (!routingProvider.isAvailable()) return null;
   try {
@@ -18,8 +19,10 @@ export async function travelTimeMinutes(
       from,
       to,
       (transport as Transport) || "public_transport",
+      departure,
     );
   } catch (err) {
+    if (err instanceof ProviderLimitError) throw err;
     console.error("Travel time request failed:", err);
     return null;
   }

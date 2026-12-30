@@ -1,3 +1,4 @@
+import { departureTime, journeyKey, nextServiceDay } from "@shared/journey";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -24,6 +25,10 @@ import type { GeocodeResult } from "@/lib/map-utils";
 import type { CalculateResponse } from "@/lib/geo-types";
 import { FeedbackWidget } from "@/components/feedback-widget";
 import {
+  inZone,
+  routeVerdict,
+  sameDestination,
+  type Area,
   containedPoint,
   distanceLabel,
   examples,
@@ -59,6 +64,7 @@ const transportIcons: Record<string, typeof Car> = {
 const origin: View = { kind: "start" };
 
 type Capabilities = { routing: boolean; livePilot: boolean };
+class Changed extends Error {}
 class TooManyRequests extends Error {}
 
 function routingBody(points: Point[]) {
@@ -83,8 +89,8 @@ async function json<T>(url: string, signal: AbortSignal, body?: object): Promise
       : { signal },
   );
   if (!response.ok) {
-    if (response.status === 429)
-      throw new TooManyRequests("Слишком много расчётов. Попробуйте через пару минут.");
+    if (response.status === 409) throw new Changed();
+    if (response.status === 429) throw new TooManyRequests("Лимит запросов. Попробуйте позже.");
     throw Error("Запрос не выполнен");
   }
   return response.json();
@@ -95,60 +101,160 @@ function Check({
   points,
   approx,
   restart,
+  area,
+  onConflict,
+  serviceDay,
 }: {
   address: GeocodeResult;
   points: Point[];
   approx: boolean;
   restart: () => void;
+  area?: Area;
+  onConflict: () => void;
+  serviceDay: string;
 }) {
   const name = useAddress(address);
-  const routes = useQuery({
-    queryKey: ["pilot-check", address, points, approx],
+  const signature = journeyKey(points);
+  const client = useQueryClient();
+  const queryKey = ["pilot-check", address, signature, approx, serviceDay];
+  const routes = useQuery<Journey[]>({
+    queryKey,
     retry: false,
     gcTime: 0,
     queryFn: async ({ signal }) => {
       if (approx) return points.map((p) => ({ pointId: p.id, minutes: previewMinutes(p, address) }));
-      const data = await json<{ results: Journey[] }>("/api/check-address", signal, {
-        ...routingBody(points),
-        lat: address.latitude,
-        lng: address.longitude,
-      });
+      // Only reuse successful rows while this exact address, day and set of journeys is on screen.
+      const previous = client.getQueryData<Journey[]>(queryKey) ?? [];
+      const confirmed = previous.filter((r) => r.minutes !== null);
+      const pendingIds = points.filter((p) => !confirmed.some((r) => r.pointId === p.id)).map((p) => p.id);
+      if (!pendingIds.length) return confirmed;
+      const data = await json<{ results: Journey[]; journeyKey: string; serviceDay: string }>(
+        "/api/check-address",
+        signal,
+        {
+          ...routingBody(points),
+          ...(confirmed.length > 0 && { retryPointIds: pendingIds }),
+          lat: address.latitude,
+          lng: address.longitude,
+          journeyKey: signature,
+          serviceDay,
+        },
+      );
+      if (data.journeyKey !== signature || data.serviceDay !== serviceDay) throw new Changed();
       track("address_checked", { places: points.length });
-      return data.results;
+      if (
+        data.results.length !== pendingIds.length ||
+        pendingIds.some((id) => !data.results.some((r) => r.pointId === id))
+      )
+        throw new Changed();
+      return [...confirmed, ...data.results];
     },
   });
-  const rows = points.map((p) => ({ p, n: routes.data?.find((r) => r.pointId === p.id)?.minutes ?? null }));
-  const good = rows.filter(({ p, n }) => n !== null && n <= p.travelTimeMinutes).length;
+  useEffect(() => {
+    if (routes.error instanceof Changed) onConflict();
+  }, [routes.error]);
+  const inside = area && !approx ? inZone(area.optimalArea, address) : undefined;
+  const { rows, known, good, verdict, mismatch } = routeVerdict(points, routes.data, inside);
+  function difference(p: Point, minutes: number | null) {
+    if (minutes === null) return null;
+    const shape = !approx && area?.isochrones.find((item) => item.pointId === p.id)?.geometry;
+    const over = minutes > p.travelTimeMinutes;
+    const exceeds = "Дольше на " + (minutes - p.travelTimeMinutes) + " мин";
+    if (shape && inZone(shape, address) === over) {
+      return (
+        <small>
+          {over ? "Внутри контура · +" + (minutes - p.travelTimeMinutes) + " мин" : "Вне контура · в лимите"}
+        </small>
+      );
+    }
+    return over ? <small>{exceeds}</small> : null;
+  }
+  const title =
+    known === 0
+      ? "Не удалось проверить адрес"
+      : verdict === "over"
+        ? "Превышен лимит времени"
+        : known < points.length
+          ? "Проверена часть маршрутов"
+          : "Все маршруты в пределах лимита";
   return (
-    <section className="check">
+    <section className="check" data-verdict={routes.isFetching ? "unknown" : verdict}>
       <h2>Проверка адреса</h2>
       <p>{name}</p>
       <div role="status">
-        {routes.isPending ? (
-          "Считаем…"
-        ) : routes.isError ? (
-          "Маршруты недоступны"
+        {routes.isFetching && !known ? (
+          "Проверяем маршруты…"
         ) : (
           <>
-            <h3>
-              В пределах лимита {good} из {points.length}
-            </h3>
+            <h3 className={verdict === "ok" ? "mint" : "warn"}>{title}</h3>
+            {known > 0 && (
+              <p className="explain">
+                В пределах лимита {good} из {known} проверенных
+              </p>
+            )}
+            {known < points.length && (
+              <p className="explain">
+                {routes.isFetching
+                  ? "Повторяем проверку недостающих маршрутов…"
+                  : routes.error instanceof TooManyRequests
+                    ? routes.error.message
+                    : routes.data?.some((r) => r.limited)
+                      ? "2ГИС ограничил число запросов. Повторите проверку позже."
+                      : "Нет данных по маршрутам — " + (points.length - known)}
+              </p>
+            )}
+            {mismatch && (
+              <p className="explain">
+                {inside
+                  ? "Адрес внутри прогнозной зоны, но маршрут дольше лимита."
+                  : "Адрес вне прогнозной зоны, но маршруты укладываются в лимиты."}{" "}
+                Граница приблизительная. Для этого адреса ориентируйтесь на время ниже.
+              </p>
+            )}
             {rows.map(({ p, n }) => (
               <div key={p.id} className="journey">
-                <b>{p.name}</b>
+                <div>
+                  <b>{p.name}</b>
+                  {!approx && (
+                    <small>
+                      {p.arrivalHour * 60 < p.travelTimeMinutes ? "Выезд накануне в " : "Выезд в "}
+                      {new Date(
+                        departureTime(serviceDay, p.arrivalHour, p.travelTimeMinutes * 60),
+                      ).toLocaleTimeString("ru-RU", {
+                        timeZone: "Europe/Moscow",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </small>
+                  )}
+                </div>
                 <span className={n === null || n > p.travelTimeMinutes ? "warn" : "mint"}>
                   {n === null ? "Нет данных" : n + " из " + p.travelTimeMinutes + " мин"}
+                  {difference(p, n)}
                 </span>
               </div>
             ))}
           </>
         )}
       </div>
-      <small>{approx ? "Время по прямой без учёта дорог." : "Без привязки к выбранному часу."}</small>
-      <button className="primary" onClick={restart}>
+      <small>
+        {approx
+          ? "Время по прямой без учёта дорог."
+          : "Прибытие " + serviceDay.split("-").reverse().join(".") + ", время московское"}
+      </small>
+      {known < points.length && !routes.isFetching && (
+        <button className="primary" onClick={() => routes.refetch()}>
+          {known ? "Проверить недостающие маршруты" : "Повторить проверку"}
+        </button>
+      )}
+      <button className={known === points.length ? "primary" : "text"} onClick={restart}>
         Проверить другой адрес
       </button>
-      {!approx && routes.data && <FeedbackWidget context={{ places: points.length, mode: "address" }} />}
+      {!approx && !!known && !routes.isFetching && (
+        <div className="pilot-feedback">
+          <FeedbackWidget context={{ places: points.length, mode: "address" }} />
+        </div>
+      )}
     </section>
   );
 }
@@ -159,6 +265,8 @@ export default function Pilot() {
   const key = ["pilot-points", userId];
   const saved = useQuery({
     queryKey: key,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     retry: false,
     queryFn: ({ signal }) =>
       json<Point[]>("/api/attraction-points?userId=" + encodeURIComponent(userId), signal),
@@ -180,7 +288,7 @@ export default function Pilot() {
     history.replaceState(history.state, "", url);
     setDemo(enabled ? examples : null);
     setExpanded(false);
-    setFocusArea(false);
+    setFocusArea(true);
     setCity("Москва");
     go(origin);
   }
@@ -188,7 +296,31 @@ export default function Pilot() {
   const [view, setView] = useState<View>(origin);
   const [picking, setPicking] = useState(false);
   const [folded, setFolded] = useState(false);
-  const [focusArea, setFocusArea] = useState(false);
+  const [focusArea, setFocusArea] = useState(true);
+  const channel = useRef<BroadcastChannel>();
+  const [day, setDay] = useState(nextServiceDay);
+  const [dup, setDup] = useState<Point>();
+  const [cityBefore, setCityBefore] = useState<string>();
+  const [openGroup, setOpenGroup] = useState<Point[]>([]);
+  const [editBase, setEditBase] = useState<Point>();
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    const update = () => setDay(nextServiceDay());
+    const timer = setInterval(update, 30000);
+    window.addEventListener("focus", update);
+    const bus =
+      typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel("fatera-" + userId);
+    channel.current = bus;
+    if (bus)
+      bus.onmessage = () => {
+        void client.invalidateQueries({ queryKey: key });
+      };
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", update);
+      bus?.close();
+    };
+  }, [userId, client]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [reset, setReset] = useState(false);
@@ -199,19 +331,52 @@ export default function Pilot() {
   const approx = !config.data?.livePilot && (!!demo || !config.data?.routing);
   const ready = !!(config.data && (demo || saved.data));
   const [retry, setRetry] = useState(0);
+  const signature = journeyKey(points);
+  const [settled, setSettled] = useState(signature);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(signature), 350);
+    return () => clearTimeout(timer);
+  }, [signature]);
+  function refreshChanged() {
+    setDay(nextServiceDay());
+    setError("Условия изменились. Сверяем список точек.");
+    if (!demo) void saved.refetch();
+  }
+  useEffect(() => {
+    if (ready && !points.length && view.kind === "check") go(origin);
+    setOpenGroup([]);
+  }, [signature]);
+  useEffect(() => {
+    if (reset || error || dup)
+      panel.current?.querySelector(".confirm,[role=alert]")?.scrollIntoView({ block: "nearest" });
+  }, [reset, error, dup]);
   const area = useQuery({
-    queryKey: ["pilot-area", points, approx, retry],
-    enabled: ready && !missingKey && points.length > 0,
+    queryKey: ["pilot-area", signature, approx, retry, day],
+    enabled: ready && !missingKey && points.length > 0 && (approx || settled === signature),
     gcTime: 0,
     retry: false,
     queryFn: async ({ signal }) => {
       if (approx) return previewArea(points);
-      const data = await json<CalculateResponse>("/api/zones/calculate", signal, routingBody(points));
+      const data = await json<CalculateResponse>("/api/zones/calculate", signal, {
+        ...routingBody(points),
+        journeyKey: signature,
+        serviceDay: day,
+      });
       if (data.mode !== "isochrone") throw Error("Изохроны недоступны");
+      if (
+        data.journeyKey !== signature ||
+        data.serviceDay !== day ||
+        data.isochrones.length !== points.length ||
+        points.some((p) => !data.isochrones.some((shape) => shape.pointId === p.id))
+      )
+        throw new Changed();
       track("zone_shown", { mode: data.mode, places: points.length, hasArea: !!data.optimalArea });
       return data;
     },
   });
+  useEffect(() => {
+    if (area.error instanceof Changed) refreshChanged();
+  }, [area.error]);
   useEffect(() => {
     trackOnce("open");
   }, []);
@@ -221,16 +386,28 @@ export default function Pilot() {
   useEffect(() => {
     function escape(e: KeyboardEvent) {
       if (e.key === "Escape" && picking) {
-        setPicking(false);
-        setFolded(false);
+        cancelPicking();
       }
     }
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [picking]);
+  }, [picking, cityBefore, view]);
+  function cancelPicking() {
+    if (cityBefore) setCity(cityBefore);
+    setCityBefore(undefined);
+    go(view);
+  }
+  function edit(point: Point) {
+    setEditBase(point);
+    go({ kind: "edit", point });
+  }
   function go(next: View, choose = false) {
     if (busy) return;
     setError("");
+    setDup(undefined);
+    setOpenGroup([]);
+    setNotice("");
+    if (!choose) setCityBefore(undefined);
     setView(next);
     setPicking(choose);
     setFolded(false);
@@ -238,8 +415,15 @@ export default function Pilot() {
   }
   function choose(p: GeocodeResult) {
     if (!ready || busy) return;
-    if (view.kind === "check") return go({ kind: "check", address: p });
-    const draft = view.kind === "add" ? view.draft : view.kind === "edit" ? view.point : undefined;
+    if (view.kind === "edit") {
+      setFolded(false);
+      setNotice("Для смены адреса нажмите на него в форме.");
+      return;
+    }
+    if (view.kind === "check" || (view.kind === "start" && points.length > 0 && !picking))
+      return go({ kind: "check", address: p });
+    const draft = view.kind === "add" ? view.draft : undefined;
+    if (!draft) setEditBase(undefined);
     go({
       kind: "edit",
       point: {
@@ -262,11 +446,20 @@ export default function Pilot() {
       setError("Добавлено 20 точек. Удалите одну, чтобы добавить новую.");
       return;
     }
+    if (action === "save" && point) {
+      const duplicate = points.find((p) => sameDestination(point, p));
+      if (duplicate) {
+        setDup(duplicate);
+        setError("Такая точка уже есть в списке.");
+        return;
+      }
+    }
     setBusy(true);
     setError("");
     try {
       const path = "/api/attraction-points";
       let next: Point[] = [];
+      if (!demo) await client.cancelQueries({ queryKey: key });
       if (action === "reset") {
         if (!demo) await apiRequest("POST", "/api/reset", { userId });
       } else if (point && action === "delete") {
@@ -275,20 +468,49 @@ export default function Pilot() {
         next = points.filter((p) => p.id !== point.id);
       } else if (point) {
         const { id, ...rest } = point;
+        const fields = [
+          "name",
+          "type",
+          "address",
+          "latitude",
+          "longitude",
+          "arrivalHour",
+          "travelTimeMinutes",
+          "transport",
+        ] as const;
+        const base = view.kind === "edit" ? editBase : points.find((p) => p.id === id);
+        const changed = fields.filter((k) => base?.[k] !== point[k]);
+        const payload =
+          id && base
+            ? {
+                ...Object.fromEntries(changed.map((k) => [k, point[k]])),
+                previous: Object.fromEntries(changed.map((k) => [k, base[k]])),
+                userId,
+              }
+            : { ...rest, userId };
         const result: Point = demo
           ? { ...rest, id: id || Math.min(0, ...points.map((p) => p.id)) - 1 }
-          : await (
-              await apiRequest(id ? "PATCH" : "POST", path + (id ? "/" + id : ""), { ...rest, userId })
-            ).json();
+          : await (await apiRequest(id ? "PATCH" : "POST", path + (id ? "/" + id : ""), payload)).json();
         next = id ? points.map((p) => (p.id === id ? result : p)) : [...points, result];
         if (!demo && !id) track("place_added", { places: next.length });
       } else return;
       if (demo) {
         if (next.length) setDemo(next);
         else exampleMode(false);
-      } else client.setQueryData(key, next);
+      } else {
+        client.setQueryData(key, next);
+        channel.current?.postMessage("refresh");
+        await client.invalidateQueries({ queryKey: key });
+      }
+      if (next.length > 4 && !point?.id) setExpanded(true);
       go(origin);
-    } catch {
+    } catch (reason) {
+      if (reason instanceof Error && /^(404|409):/.test(reason.message)) {
+        go(origin);
+        await saved.refetch();
+        setError("В другой вкладке изменили или удалили точку. Список обновлён. Повторите правку.");
+        return;
+      }
       setError("Не удалось сохранить изменения. Проверьте соединение и повторите попытку.");
     } finally {
       setBusy(false);
@@ -301,13 +523,13 @@ export default function Pilot() {
   const canCompare = points.length > 1 && !!result?.optimalArea;
   const showContours = points.length > 1 && (!canCompare || !focusArea);
   const limiting = approx && canCompare ? containedPoint(points) : undefined;
-  useEffect(() => setFocusArea(false), [points.length]);
+  useEffect(() => setFocusArea(true), [points.length]);
   const status = missingKey
     ? "Нужен ключ 2ГИС"
     : area.isError
       ? area.error instanceof TooManyRequests
         ? area.error.message
-        : "Не удалось получить все изохроны 2ГИС"
+        : "Не удалось рассчитать зону"
       : !result
         ? "Рассчитываем зону…"
         : !result.optimalArea
@@ -323,7 +545,7 @@ export default function Pilot() {
         Укажите, куда вам нужно добираться и сколько времени вы готовы тратить на дорогу. Мы покажем, где
         искать жильё.
       </p>
-      <SearchBox label="Адрес первой точки притяжения" onSelect={choose} onMap={placing} />
+      <SearchBox city={city} label="Адрес первой точки притяжения" onSelect={choose} onMap={placing} />
       <button className="text example" onClick={() => exampleMode(true)}>
         Посмотреть пример
       </button>
@@ -346,11 +568,7 @@ export default function Pilot() {
         const Transport = transportIcons[p.transport] || Bus;
         return (
           <section className="point-row" key={p.id}>
-            <button
-              className="edit-point"
-              onClick={() => go({ kind: "edit", point: p })}
-              aria-label={"Изменить точку " + p.name}
-            >
+            <button className="edit-point" onClick={() => edit(p)} aria-label={"Изменить точку " + p.name}>
               <b style={{ background: pointColor(i) }}>{i + 1}</b>
               <span>
                 <strong>{p.name}</strong>
@@ -401,12 +619,15 @@ export default function Pilot() {
           Зона «{limiting.name}» целиком входит в {points.length === 2 ? "другую зону" : "остальные зоны"}.
         </p>
       )}
-      {!!result?.districts?.length && <p className="explain">{result.districts.join(", ")}</p>}
-      {area.isError && (
-        <button className="text" onClick={() => setRetry((r) => r + 1)}>
-          Повторить расчёт
-        </button>
+      {!approx && !result?.districts?.length && (result?.optimalArea?.coordinates.length ?? 0) > 1 && (
+        <p className="explain">Зона состоит из нескольких участков. Посмотрите их на карте.</p>
       )}
+      {!!result?.districts?.length && (
+        <p className="explain">
+          Районы основного участка (список может быть неполным) — {result.districts.join(", ")}
+        </p>
+      )}
+
       <button className="primary add-point" onClick={() => go({ kind: "add" })}>
         <Plus size={19} />
         Добавить точку притяжения
@@ -447,11 +668,15 @@ export default function Pilot() {
         </div>
         <div className="cities">
           <select
+            disabled={view.kind === "edit" || (view.kind === "check" && !!view.address)}
             aria-label="Перейти на карте"
             value={city}
             onChange={(e) => {
+              if (!initial) {
+                setCityBefore(cityBefore ?? city);
+                go(view, true);
+              }
               setCity(e.target.value);
-              if (!initial) go(view.kind === "start" ? { kind: "add" } : view, true);
             }}
           >
             {Object.keys(cities).map((c) => (
@@ -483,14 +708,20 @@ export default function Pilot() {
         showContours={showContours}
         collapsed={collapsed}
         onPick={choose}
+        editing={!!editing || view.kind === "add"}
+        cityJump={!!cityBefore}
+        onGroup={setOpenGroup}
         onEdit={(point) => {
-          if (!checking) go({ kind: "edit", point });
-          else choose(coords(point));
+          if (checking) choose(coords(point));
+          else if (editing || view.kind === "add") {
+            setFolded(false);
+            setNotice("Вернитесь к списку, чтобы изменить другую точку.");
+          } else edit(point);
         }}
       >
         {picking ? (
           <div className="map-prompt">
-            Выберите точку на карте<button onClick={() => go(view)}>Отмена</button>
+            Выберите точку на карте<button onClick={cancelPicking}>Отмена</button>
           </div>
         ) : (
           <>
@@ -501,11 +732,17 @@ export default function Pilot() {
                   {status}
                 </div>
                 {result && !result.optimalArea && (
-                  <span className="advice">Увеличьте время или смените транспорт</span>
+                  <span className="advice">Увеличьте лимит одной из точек на 5–10 минут</span>
                 )}
                 {missingKey && <span>Сохраните DGIS_API_KEY в .env.local</span>}
                 {approx && <span>Оценка по прямой без учёта дорог</span>}
-                {!approx && result && <span>По данным 2ГИС</span>}
+                {!approx && result && <span>Прогноз 2ГИС на {day.split("-").reverse().join(".")}</span>}
+                {result?.optimalArea && !approx && <span>Проверьте адрес нажатием на карту</span>}
+                {area.isError && (
+                  <button className="retry-zone" onClick={() => setRetry((r) => r + 1)}>
+                    Повторить расчёт
+                  </button>
+                )}
               </div>
             )}
             {view.kind === "start" && canCompare && (
@@ -523,6 +760,19 @@ export default function Pilot() {
           </>
         )}
       </CityMap>
+      {!!openGroup.length && (
+        <div role="dialog" aria-label="Точки по этому адресу" className="point-group">
+          <h3>Точки по этому адресу</h3>
+          {openGroup.map((p) => (
+            <button className="text" key={p.id} onClick={() => edit(p)}>
+              {points.indexOf(p) + 1}. {p.name}
+            </button>
+          ))}
+          <button className="text subdued" onClick={() => setOpenGroup([])}>
+            Закрыть
+          </button>
+        </div>
+      )}
       <aside hidden={collapsed} ref={panel} className={initial ? "first" : ""}>
         <button className="fold" aria-label="Свернуть панель" onClick={() => setFolded(true)}>
           <ChevronDown size={17} />
@@ -578,6 +828,9 @@ export default function Pilot() {
               ) : view.kind === "check" && view.address ? (
                 <Check
                   address={view.address}
+                  serviceDay={day}
+                  area={result}
+                  onConflict={refreshChanged}
                   points={points}
                   approx={approx}
                   restart={() => go({ kind: "check" })}
@@ -593,6 +846,7 @@ export default function Pilot() {
                   </h2>
 
                   <SearchBox
+                    city={city}
                     label={checking ? "Адрес жилья" : "Адрес точки притяжения"}
                     onSelect={choose}
                     onMap={placing}
@@ -600,6 +854,16 @@ export default function Pilot() {
                 </>
               )}
             </>
+          )}
+          {notice && (
+            <p className="explain" role="status">
+              {notice}
+            </p>
+          )}
+          {dup && (
+            <button className="text" onClick={() => edit(dup)}>
+              Открыть существующую точку
+            </button>
           )}
           {error && (
             <p className="warn" role="alert">
@@ -627,15 +891,15 @@ export default function Pilot() {
           </p>
           <h3>2. Посмотрите, где искать жильё</h3>
           <p>
-            Цвет пунктирной линии соответствует номеру точки. Зелёная область подходит по времени для всех
-            точек.
+            Зелёная область — прогноз доступности всех точек. В режиме «Показать все зоны» цвет контура
+            совпадает с номером точки.
           </p>
           <h3>3. Проверьте адрес</h3>
-          <p>Выберите конкретное место проживания и сравните время до каждой точки с лимитом.</p>
+          <p>Нажмите на карту. Даже внутри зоны маршрут от конкретного дома может занять больше времени.</p>
           <p>
             {approx
               ? "Сейчас работает модель по прямой. Пешком — 4,5 км/ч, транспорт — 14,4 км/ч, машина — 21 км/ч. Реальный путь зависит от дорог, пробок и расписаний."
-              : "Зона рассчитана по данным 2ГИС с приближённым временем выезда. Точное время в пути может отличаться."}
+              : "2ГИС рассчитывает прогноз и маршруты на следующий будний день. Из времени прибытия вычитаем ваш лимит на дорогу. Все часы указаны по Москве."}
           </p>
           <button className="primary" onClick={() => help.current?.close()}>
             Понятно

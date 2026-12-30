@@ -9,8 +9,10 @@
 //   https://docs.2gis.com/en/api/navigation/public-transport/overview
 //   https://docs.2gis.com/en/api/search/places/overview
 
+import { nextServiceDay, departureTime } from "@shared/journey";
 import { parse as parseWkt } from "wellknown";
 import type { Geometry, MultiPolygon, Polygon } from "geojson";
+import { ProviderLimitError } from "./types";
 import type {
   GeoPoint,
   ProviderCheck,
@@ -63,16 +65,7 @@ function toMultiPolygon(geom: Geometry | null): MultiPolygon | null {
 // RFC 3339 UTC timestamp for the next weekday at the given Moscow hour, so
 // 2GIS uses typical rush-hour traffic instead of the current moment.
 export function nextWeekdayStartTime(hourMsk: number, durationSec: number, now = new Date()): string {
-  // Choose the next working day in Moscow even around midnight. start_time
-  // is a departure estimate, so allow the full travel budget before arrival.
-  const d = new Date(now.getTime() + 3 * 3600_000);
-  d.setUTCDate(d.getUTCDate() + 1);
-  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) {
-    d.setUTCDate(d.getUTCDate() + 1);
-  }
-  d.setUTCHours(hourMsk - 3, 0, 0, 0); // Moscow is UTC+3
-  d.setUTCSeconds(-durationSec);
-  return d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  return departureTime(nextServiceDay(now), hourMsk, durationSec);
 }
 
 // Without a deadline a hung upstream holds the request open indefinitely: the
@@ -85,6 +78,16 @@ const REQUEST_TIMEOUT_MS = 12_000;
 // the service into approximate mode, so this one gets its own, longer budget.
 const ISOCHRONE_TIMEOUT_MS = Number(process.env.DGIS_ISOCHRONE_TIMEOUT_MS ?? 25_000);
 
+// The pilot shares a key across all modes. Space bursts without caching polygons.
+let nextSlot = 0;
+async function waitForSlot() {
+  if (process.env.FATERA_LIVE_PILOT !== "1") return;
+  const now = Date.now();
+  const slot = Math.max(now, nextSlot);
+  nextSlot = slot + 280;
+  if (slot > now) await new Promise(resolve => setTimeout(resolve,slot-now));
+}
+
 // Return HTTP status to diagnostics without echoing provider response bodies.
 async function postJsonDetailed(
   url: string,
@@ -94,14 +97,25 @@ async function postJsonDetailed(
   const key = apiKey();
   if (!key) return { data: null, error: "DGIS_API_KEY не задан" };
 
+  await waitForSlot();
   let response: Response;
   try {
-    response = await fetch(`${url}?key=${key}`, {
+    const send = () => fetch(`${url}?key=${encodeURIComponent(key)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
+    response = await send();
+    if (response.status === 429 && process.env.FATERA_LIVE_PILOT === "1") {
+      const after = Number(response.headers.get("retry-after") || 1);
+      if (Number.isFinite(after) && after >= 0 && after <= 3) {
+        await response.body?.cancel();
+        await new Promise(resolve => setTimeout(resolve, Math.max(after,1)*1000));
+        await waitForSlot();
+        response = await send();
+      }
+    }
   } catch (err) {
     const timedOut = err instanceof Error && err.name === "TimeoutError";
     const message = err instanceof Error ? err.message : String(err);
@@ -118,6 +132,7 @@ async function postJsonDetailed(
     };
   }
 
+  if (response.status === 204) return {data:null,error:'Нет маршрута'};
   if (!response.ok) {
     await response.body?.cancel();
     console.error(`2GIS HTTP ${response.status} (${url})`);
@@ -131,7 +146,9 @@ async function postJson(
   body: unknown,
   timeoutMs?: number,
 ): Promise<any | null> {
-  return (await postJsonDetailed(url, body, timeoutMs)).data;
+  const response = await postJsonDetailed(url, body, timeoutMs);
+  if (response.error === "HTTP 429") throw new ProviderLimitError();
+  return response.data;
 }
 
 interface DgisItem {
@@ -173,11 +190,9 @@ function itemsToResults(items: DgisItem[]): GeocodeResult[] {
   return items
     .filter((item) => item.point)
     .map((item) => ({
-      displayName:
-        item.full_name ||
-        [item.name, item.address_name].filter(Boolean).join(", ") ||
-        item.name ||
-        "",
+      displayName: [item.full_name || item.name, item.address_name]
+        .filter((part,i) => part && (!i || !item.full_name?.includes(part)))
+        .join(", "),
       latitude: item.point!.lat,
       longitude: item.point!.lon,
     }))
@@ -202,7 +217,7 @@ export const dgisProvider: RoutingProvider & GeocodingProvider = {
     return Boolean(apiKey());
   },
 
-  async isochrone({ lat, lng, durationSec, transport, arrivalHour }: IsochroneRequest) {
+  async isochrone({ lat, lng, durationSec, transport, arrivalHour, serviceDay = nextServiceDay() }: IsochroneRequest) {
     // Older saved points can exceed the standard limit. Never silently shorten a trip.
     if (durationSec > MAX_ISOCHRONE_SEC) return null;
     const data = await postJson(
@@ -212,7 +227,9 @@ export const dgisProvider: RoutingProvider & GeocodingProvider = {
         durations: [durationSec],
         transport,
         reverse: true,
-        start_time: nextWeekdayStartTime(arrivalHour, durationSec),
+        start_time: departureTime(serviceDay,arrivalHour,durationSec),
+        detailing: 1,
+        ...(transport === "public_transport" && {public_transport_types: PT_MODES}),
       },
       ISOCHRONE_TIMEOUT_MS,
     );
@@ -260,12 +277,14 @@ export const dgisProvider: RoutingProvider & GeocodingProvider = {
     return checks;
   },
 
-  async travelTimeMinutes(from: GeoPoint, to: GeoPoint, transport: Transport) {
+  async travelTimeMinutes(from: GeoPoint, to: GeoPoint, transport: Transport, departure: string) {
+    const utc = Date.parse(departure) / 1000;
     if (transport === "public_transport") {
       const data = await postJson(PUBLIC_TRANSPORT_URL, {
         source: { point: { lat: from.lat, lon: from.lng } },
         target: { point: { lat: to.lat, lon: to.lng } },
         transport: PT_MODES,
+        start_time: utc,
         locale: "ru",
       });
       if (!data) return null;
@@ -273,7 +292,7 @@ export const dgisProvider: RoutingProvider & GeocodingProvider = {
       const routes: any[] = Array.isArray(data) ? data : (data.result ?? []);
       const durations = routes
         .map((r) => r?.total_duration)
-        .filter((d): d is number => typeof d === "number");
+        .filter((d): d is number => typeof d === "number" && Number.isFinite(d) && d >= 0);
       return durations.length > 0 ? Math.ceil(Math.min(...durations) / 60) : null;
     }
 
@@ -285,12 +304,13 @@ export const dgisProvider: RoutingProvider & GeocodingProvider = {
       locale: "ru",
       transport,
       route_mode: "fastest",
-      traffic_mode: transport === "driving" ? "jam" : "statistics",
+      traffic_mode: "statistics",
+      utc,
     });
     if (!data) return null;
 
     const duration = data.result?.[0]?.total_duration;
-    return typeof duration === "number" ? Math.ceil(duration / 60) : null;
+    return typeof duration === "number" && Number.isFinite(duration) && duration >= 0 ? Math.ceil(duration / 60) : null;
   },
 
   async search(query: string, limit: number) {
@@ -316,7 +336,10 @@ export const dgisProvider: RoutingProvider & GeocodingProvider = {
     const rings = area.coordinates.map((poly) => poly[0]).filter(Boolean);
     if (rings.length === 0) return [];
 
-    const largest = rings.reduce((a, b) => (b.length > a.length ? b : a));
+    // Only one overview lookup per calculation. The UI explicitly marks this as partial.
+    const size = (ring:number[][]) => Math.abs(ring.slice(1).reduce((sum,[x,y],i) =>
+      sum + x*ring[i][1] - y*ring[i][0], 0));
+    const largest = rings.reduce((a,b)=>size(b)>size(a)?b:a);
     const simplified = simplifyRing(largest);
     if (simplified.length < 4) return [];
 

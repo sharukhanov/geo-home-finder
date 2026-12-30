@@ -22,6 +22,8 @@ const point = {
   transport: "driving", arrivalHour: 9,
 };
 const calls: any[] = [];
+const routes: any[] = [];
+let throttle = 0;
 let rejectAt = 0;
 let width = 0.1;
 before(async () => {
@@ -38,6 +40,13 @@ before(async () => {
       return Response.json({ result: { items: [{ name: "Тест", point: {lat: 55, lon: 37} }] } });
     }
     const body = JSON.parse(String(init?.body));
+    if (!target.pathname.includes("isochrone")) {
+      routes.push(body);
+      if (throttle > 0) {
+        throttle--;
+        return new Response(null, {status:429});
+      }
+    }
     if (target.pathname.includes("public_transport")) return Response.json([{total_duration: 1200}]);
     if (target.pathname.includes("/routing/")) return Response.json({result: [{total_duration: 2401}]});
     assert.equal(target.pathname, "/isochrone/2.0.0");
@@ -128,7 +137,7 @@ test("Объединяются только одновременные запр�
   await routingProvider.isochrone(req);
   assert.equal(calls.length-start,2);
 });
-test("Адрес квартиры, превышение лимита на секунду и поиск", async()=>{
+test("Адрес жилья, превышение лимита на секунду и поиск", async()=>{
   process.env.DGIS_API_KEY = "stub";
   await add();
   await add({transport:"public_transport"});
@@ -192,5 +201,87 @@ test("Локальный пилот принимает только валидн
   assert.equal((await calculate()).isochrones[0].pointId, saved.id);
   rejectAt = 37.7;
   await request(path, "POST", { userId }, 502);
+  await reset();
+});
+
+test("Изохроны и маршруты совпадают по дате, направлению, транспорту и моменту выезда", async () => {
+  process.env.DGIS_API_KEY = "stub";
+  await add();
+  await add({longitude:37.65,transport:"public_transport",arrivalHour:0});
+  await add({longitude:37.66,transport:"walking"});
+  const start = calls.length;
+  const first = routes.length;
+  const zone = await calculate();
+  const inputs = {userId, lat:55, lng:37, journeyKey:zone.journeyKey, serviceDay:zone.serviceDay};
+  const check = await request("check-address","POST",inputs);
+  assert.equal(check.results.length,3);
+  assert.equal(check.journeyKey,zone.journeyKey);
+  assert.equal(check.serviceDay,zone.serviceDay);
+  for (const [i,row] of check.results.entries()) {
+    const contour = calls[start+i], route = routes[first+i];
+    assert.equal(contour.reverse,true);
+    assert.equal(contour.detailing,1);
+    assert.equal(contour.start_time,row.departure);
+    assert.equal(Date.parse(contour.start_time)/1000,route.utc ?? route.start_time);
+    if (contour.transport === "public_transport") {
+      assert.deepEqual(contour.public_transport_types,route.transport);
+      assert.deepEqual(contour.start,route.target.point);
+      assert.deepEqual(route.source.point,{lat:55,lon:37});
+      assert.equal(Date.parse(row.departure),Date.parse(zone.serviceDay+"T00:00:00+03:00")-2400000);
+    } else {
+      assert.equal(route.transport,contour.transport);
+      assert.equal(route.traffic_mode,"statistics");
+      assert.deepEqual(route.points[1],{...contour.start,type:"stop"});
+      assert.deepEqual(route.points[0],{lat:55,lon:37,type:"stop"});
+    }
+  }
+  await reset();
+});
+test("Старая вкладка не перезаписывает правки и не смешивает разные расчёты", async () => {
+  process.env.DGIS_API_KEY = "stub";
+  const a = await add();
+  const path = "attraction-points/"+a.id;
+  const {journeyKey, serviceDay} = await calculate();
+  const body = {userId,lat:55,lng:37,journeyKey,serviceDay};
+  await request(path,"PATCH",{userId,travelTimeMinutes:15,previous:{travelTimeMinutes:40}});
+  await request(path,"PATCH",{userId,travelTimeMinutes:30,previous:{travelTimeMinutes:40}},409);
+  const updated = await request(path,"PATCH",{userId,name:"Учёба",previous:{name:a.name}});
+  assert.equal(updated.travelTimeMinutes,15);
+  const start = calls.length+routes.length;
+  await request("zones/calculate","POST",body,409);
+  await request("check-address","POST",body,409);
+  await request("check-address","POST",{userId,lat:55,lng:37,serviceDay:"2020-01-01"},409);
+  assert.equal(calls.length+routes.length,start);
+  await reset();
+});
+test("429 даёт неизвестное время, а локальный пилот повторяет запрос один раз", async (t) => {
+  process.env.DGIS_API_KEY = "stub";
+  t.after(() => { delete process.env.FATERA_LIVE_PILOT; throttle=0; });
+  await add();
+  await add({transport:"public_transport"});
+  const body = {userId,lat:55,lng:37};
+  throttle=1;
+  const partial = await request("check-address","POST",body);
+  assert.deepEqual(partial.results.map((r:any)=>r.withinLimit),[null,true]);
+  assert.equal(partial.results[0].minutes,null);
+  assert.equal(partial.results[0].limited,true);
+  assert.equal(partial.results[1].limited,undefined);
+  const retry = { ...body, journeyKey:partial.journeyKey, serviceDay:partial.serviceDay };
+  const id = partial.results[0].pointId;
+  const before = routes.length;
+  for (const invalid of [[],[id,id],[-999],["wrong"]]) {
+    await request("check-address","POST",{...retry,retryPointIds:invalid},400);
+  }
+  const retried = await request("check-address","POST",{...retry,retryPointIds:[id]});
+  assert.equal(retried.journeyKey,partial.journeyKey);
+  assert.deepEqual(retried.results.map((r:any)=>r.pointId),[id]);
+  assert.equal(routes.length-before,1);
+  process.env.FATERA_LIVE_PILOT = "1";
+  throttle=1;
+  const first = routes.length;
+  const recovered = await request("check-address","POST",body);
+  assert.deepEqual(recovered.results.map((r:any)=>r.withinLimit),[false,true]);
+  assert.equal(routes.length-first,3);
+  assert.deepEqual(routes[first],routes[first+2]);
   await reset();
 });

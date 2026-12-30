@@ -4,7 +4,7 @@ import { storage } from "./storage-instance";
 import { insertAttractionPointSchema } from "@shared/schema";
 import { searchAddress, reverseGeocode, findDistrictsInPolygon } from "./geocode";
 import { computeOptimalArea } from "./isochrone";
-import { routingProvider } from "./providers";
+import { ProviderLimitError, routingProvider } from "./providers";
 import { travelTimeMinutes } from "./travel-time";
 import { renderFeedbackPage } from "./feedback-page";
 import { renderStatsPage } from "./stats-page";
@@ -13,6 +13,7 @@ import { insertEventSchema } from "@shared/schema";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import type { Request } from "express";
 import { z } from "zod";
+import { departureTime, nextServiceDay, journeyKey } from "@shared/journey";
 
 // Helper function to calculate distance between two points (Haversine formula)
 function calculateDistance(point1: { lat: number; lng: number }, point2: { lat: number; lng: number }): number {
@@ -328,6 +329,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const patchSchema = insertAttractionPointSchema.omit({ userId: true }).partial();
       const patch = patchSchema.parse(req.body);
+      if (req.body.previous) {
+        const previous = patchSchema.parse(req.body.previous);
+        if (Object.entries(previous).some(([field, value]) => existing[field as keyof typeof existing] !== value))
+          return res.status(409).json({ message: "Точка уже изменена" });
+      }
 
       const updated = await storage.updateAttractionPoint(id, patch);
       if (!updated) {
@@ -397,6 +403,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userId = req.body.userId || "default-user";
 
       const points = await routingPoints(req);
+      const serviceDay = nextServiceDay();
+      if ((req.body.journeyKey !== undefined && req.body.journeyKey !== journeyKey(points)) ||
+          (req.body.serviceDay && req.body.serviceDay !== serviceDay))
+        return res.status(409).json({ message: "Условия изменились. Обновите расчёт." });
       if (points.length === 0) {
         return res.status(400).json({ message: "No attraction points found" });
       }
@@ -408,7 +418,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Try the real isochrone approach first.
       if (routingProvider.isAvailable()) {
         try {
-          const result = await computeOptimalArea(points);
+          const result = await computeOptimalArea(points, serviceDay);
           if (result.ok) {
             // Name the districts inside the zone — the practical takeaway.
             const districts = result.optimalArea
@@ -416,6 +426,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
               : [];
             return res.json({
               mode: "isochrone",
+              serviceDay,
+              journeyKey: journeyKey(points),
               isochrones: result.isochrones,
               optimalArea: result.optimalArea,
               districts,
@@ -424,6 +436,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           failedTransports = Array.from(new Set(result.failures.map((f) => f.transport)));
           console.warn("Isochrone unavailable for", failedTransports);
         } catch (err) {
+          if (livePilot() && err instanceof ProviderLimitError) {
+            return res.status(429).json({ message: "2ГИС ограничил число запросов" });
+          }
           console.error("Isochrone calculation failed");
         }
       }
@@ -627,21 +642,46 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const points = await routingPoints(req);
+      const serviceDay = nextServiceDay();
+      if ((req.body.journeyKey !== undefined && req.body.journeyKey !== journeyKey(points)) ||
+          (req.body.serviceDay && req.body.serviceDay !== serviceDay))
+        return res.status(409).json({ message: "Условия изменились. Обновите расчёт." });
       if (!points.length) return res.status(400).json({ message: "Добавьте место" });
       if (livePilot() && !routingProvider.isAvailable()) {
         return res.status(503).json({ message: "Маршруты 2ГИС недоступны" });
       }
+      // Resolve retries against the entire validated scenario, never a partial journey key.
+      let requested: Array<(typeof points)[number]> = points;
+      if (req.body.retryPointIds !== undefined) {
+        const ids = z.array(z.number().int()).min(1).max(20).safeParse(req.body.retryPointIds);
+        if (!ids.success || !req.body.journeyKey || !req.body.serviceDay) {
+          return res.status(400).json({ message: "Проверьте параметры повторного запроса" });
+        }
+        requested = points.filter(p => ids.data.includes(p.id));
+        if (requested.length !== ids.data.length) {
+          return res.status(400).json({ message: "Проверьте список точек" });
+        }
+      }
       const results = await Promise.all(
-        points.map(async (point) => {
+        requested.map(async (point) => {
+          const departure = departureTime(serviceDay, point.arrivalHour, point.travelTimeMinutes * 60);
+          let limited = false;
           const minutes = await travelTimeMinutes(
             { lat, lng },
             { lat: point.latitude, lng: point.longitude },
             point.transport,
-          );
+            departure,
+          ).catch(error => {
+            if (!(error instanceof ProviderLimitError)) throw error;
+            limited = true;
+            return null;
+          });
           return {
             pointId: point.id,
+            limited: limited || undefined,
             type: point.type,
             transport: point.transport,
+            departure,
             limitMinutes: point.travelTimeMinutes,
             minutes,
             withinLimit: minutes !== null ? minutes <= point.travelTimeMinutes : null,
@@ -649,7 +689,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }),
       );
 
-      res.json({ results });
+      res.json({ results, serviceDay, journeyKey: journeyKey(points) });
     } catch (error) {
       console.error("Address check failed:", error);
       res.status(500).json({ message: "Failed to check address" });

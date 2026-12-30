@@ -8,6 +8,8 @@ import type { MultiPolygon } from "geojson";
 
 export type Transport = "public_transport" | "driving" | "walking";
 
+export class ProviderLimitError extends Error {}
+
 export interface GeoPoint {
   lat: number;
   lng: number;
@@ -26,6 +28,7 @@ export interface IsochroneRequest {
   transport: Transport;
   /** Hour of day (Moscow) the trip is planned for, to reflect rush hour. */
   arrivalHour: number;
+  serviceDay?: string;
 }
 
 /** Reachability areas and point-to-point travel times. */
@@ -47,6 +50,7 @@ export interface RoutingProvider {
     from: GeoPoint,
     to: GeoPoint,
     transport: Transport,
+    departure: string,
   ): Promise<number | null>;
   /**
    * Live checks against the upstream service, for answering "why are we in

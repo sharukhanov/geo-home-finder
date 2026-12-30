@@ -14,16 +14,18 @@ import {
 } from "lucide-react";
 import { TRANSPORT_CHOICES, POINT_TYPES } from "@/lib/point-types";
 import { reverseGeocode, type GeocodeResult } from "@/lib/map-utils";
-import { suggestions, type Point } from "./model";
+import { relevantPlaces, suggestions, type Point } from "./model";
 
 export function SearchBox({
   onSelect,
   onMap,
   label,
+  city,
 }: {
   onSelect: (p: GeocodeResult) => void;
   onMap: () => void;
   label: string;
+  city: string;
 }) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
@@ -34,7 +36,18 @@ export function SearchBox({
   const field = useRef<HTMLInputElement>(null);
   const pending = useRef<AbortController>();
   useEffect(() => () => pending.current?.abort(), []);
-  const nearby = text.trim() ? suggestions(text) : [];
+  const nearby = text.trim()
+    ? suggestions(text).filter(
+        (p) => city === "Москва" || p.displayName === city || /^-?\d/.test(p.displayName),
+      )
+    : [];
+  useEffect(() => {
+    pending.current?.abort();
+    setResults(undefined);
+    setActive(-1);
+    setBusy(false);
+    setFailed(false);
+  }, [city]);
   const options = results ?? nearby;
   function change(q: string) {
     pending.current?.abort();
@@ -65,7 +78,7 @@ export function SearchBox({
     setFailed(false);
     setOpen(true);
     try {
-      const query = /москв|троицк|коммунарка/i.test(text) ? text : "Москва, " + text;
+      const query = /москв|троицк|коммунарка/i.test(text) ? text : city + ", " + text;
       const r = await fetch("/api/geocode/search?submitted=1&q=" + encodeURIComponent(query), {
         signal: ctrl.signal,
       });
@@ -74,7 +87,7 @@ export function SearchBox({
       if (ctrl.signal.aborted) return;
       const seen = new Set<string>();
       setResults(
-        [...items, ...nearby].filter((p) => {
+        [...relevantPlaces(items, text, city), ...nearby].filter((p) => {
           const key = p.displayName + "|" + p.latitude.toFixed(4) + "|" + p.longitude.toFixed(4);
           if (seen.has(key)) return false;
           seen.add(key);
@@ -104,7 +117,7 @@ export function SearchBox({
           type="text"
           autoComplete="off"
           maxLength={300}
-          placeholder="Тверская улица, 13"
+          placeholder={city === "Москва" ? "Тверская улица, 13" : "Улица и номер дома"}
           value={text}
           onChange={(e) => change(e.target.value)}
           onFocus={() => setOpen(true)}
@@ -265,6 +278,8 @@ export function Editor({
   busy: boolean;
 }) {
   const [p, set] = useState(point);
+  const minutesEdited = useRef(!!point.id);
+  const hourEdited = useRef(!!point.id);
   const location = { latitude: point.latitude, longitude: point.longitude, displayName: point.address };
   const fixed = useRef(location);
   const address = useAddress(fixed.current);
@@ -306,7 +321,8 @@ export function Editor({
                   ...p,
                   type: t.value,
                   name: t.value === "fitness" ? "Спортзал" : t.name,
-                  ...(p.id ? {} : { travelTimeMinutes: t.defaultMinutes, arrivalHour: t.defaultArrivalHour }),
+                  ...(!minutesEdited.current && { travelTimeMinutes: t.defaultMinutes }),
+                  ...(!hourEdited.current && { arrivalHour: t.defaultArrivalHour }),
                 });
             }}
           >
@@ -344,7 +360,10 @@ export function Editor({
           id="point-minutes"
           name={p.name}
           minutes={p.travelTimeMinutes}
-          onChange={(n) => set({ ...p, travelTimeMinutes: n })}
+          onChange={(n) => {
+            minutesEdited.current = true;
+            set({ ...p, travelTimeMinutes: n });
+          }}
         />
       </div>
       {approx ? (
@@ -352,7 +371,13 @@ export function Editor({
       ) : (
         <label className="arrival">
           Прибытие, МСК
-          <select value={p.arrivalHour} onChange={(e) => set({ ...p, arrivalHour: +e.target.value })}>
+          <select
+            value={p.arrivalHour}
+            onChange={(e) => {
+              hourEdited.current = true;
+              set({ ...p, arrivalHour: +e.target.value });
+            }}
+          >
             {Array.from({ length: 24 }, (_, i) => (
               <option value={i} key={i}>
                 {String(i).padStart(2, "0")}:00

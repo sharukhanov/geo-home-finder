@@ -917,6 +917,7 @@
     min-width: 0;
   }
   .pilot .edit-point strong {
+    flex-shrink: 0;
     max-width: 65%;
     overflow: hidden;
     white-space: nowrap;
@@ -986,4 +987,125 @@
   .pilot aside:has(input:focus, #suggestions, .editor) {
     max-height: calc(var(--app-h, 100dvh) - 60px);
   }
+}
+
+.pilot .journey small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.pilot .journey span {
+  text-align: right;
+}
+.pilot .journey {
+  border-bottom: 1px solid var(--stroke);
+  padding: 10px 0;
+  margin: 0;
+}
+.pilot .check > small {
+  display: block;
+  margin-top: 12px;
+  color: var(--muted);
+}
+.pilot .pilot-feedback {
+  margin-top: 14px;
+}
+.pilot .pilot-feedback .text-xs {
+  color: #c6d6e1;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.pilot .pilot-feedback textarea,
+.pilot .pilot-feedback button {
+  background: var(--surface);
+  color: var(--mint);
+  border: 1px solid #536576;
+  min-width: 40px;
+}
+.pilot .pilot-feedback textarea {
+  color: var(--text, #f4f8fc);
+  font-size: 16px;
+}
+.pilot .pilot-feedback textarea::placeholder {
+  color: var(--muted);
+}
+.pilot .pilot-feedback button:hover {
+  background: #26433f;
+}
+.pilot .map-status .retry-zone {
+  pointer-events: auto;
+  color: var(--mint);
+  font-weight: 600;
+  min-height: 37px;
+}
+.pilot .point-group {
+  z-index: 5;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 16px;
+  background: var(--ink);
+  box-shadow: var(--shade);
+  padding: 20px;
+  max-height: 70%;
+  overflow: auto;
+  width: min(340px, 90%);
+  overflow-wrap: anywhere;
+}
+.pilot .confirm {
+  scroll-margin: 20px;
+}
+.pilot .confirm button {
+  min-height: 44px;
+}
+@media (max-width: 860px) {
+  .pilot .edit-point > span {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+  }
+  .pilot .edit-point strong {
+    max-width: 100%;
+  }
+  .pilot .conditions {
+    column-gap: 5px;
+  }
+  .pilot .map-status span {
+    font-size: 12px;
+  }
+  .pilot .map-status {
+    max-width: calc(100% - 27px);
+  }
+  .pilot .pin-content b {
+    font-size: 12px;
+  }
+}
+@media (max-width: 355px) {
+  .pilot .transport {
+    font-size: 13px;
+    gap: 3px;
+  }
+  .pilot .transport > svg:first-child {
+    display: none;
+  }
+  .pilot .limit output {
+    font-size: 14px;
+  }
+}
+@media (max-height: 500px) and (max-width: 860px) {
+  .pilot .map-status span {
+    display: none;
+  }
+  .pilot .map-status:has(.retry-zone) span {
+    display: block;
+  }
+}
+
+.pilot:has(.check[data-verdict="over"]) {
+  --address-color: #ffd08c;
+}
+.pilot:has(.check[data-verdict="ok"]) {
+  --address-color: var(--mint);
 }
