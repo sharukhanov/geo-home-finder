@@ -198,7 +198,7 @@ export function addVector(map: L.Map, tiles: L.TileLayer, ready: (shown: GLMap |
       interactive: false,
       attributionControl: {
         customAttribution:
-          '<a href="https://openfreemap.org/">OpenFreeMap</a> © <a href="https://openmaptiles.org/">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+          '© <a href="https://openmaptiles.org/">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       },
     });
     layer.addTo(map);

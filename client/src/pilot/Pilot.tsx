@@ -6,7 +6,7 @@ import {
   ChevronRight,
   ArrowLeft,
   ArrowUpRight,
-  LocateFixed,
+  RotateCcw,
   Bus,
   Car,
   Footprints,
@@ -369,6 +369,7 @@ export default function Pilot() {
   const showContours = points.length > 1 && (!canCompare || !focusArea);
   const limiting = approx && canCompare ? containedPoint(points) : undefined;
   useEffect(() => setFocusArea(true), [points.length]);
+  const canExtend = points.some((p) => p.travelTimeMinutes < 60);
   const status = missingKey
     ? "Расчёт временно недоступен"
     : area.isError
@@ -378,7 +379,9 @@ export default function Pilot() {
       : !result
         ? "Рассчитываем зону…"
         : !result.optimalArea
-          ? "Подходящей зоны пока нет"
+          ? points.length > 1
+            ? "Зоны не пересекаются"
+            : "Не удалось найти подходящую зону"
           : zoneTitle;
   const placing = () => go(view, true);
   const initial = view.kind === "start" && !points.length;
@@ -411,21 +414,6 @@ export default function Pilot() {
           Добавить
         </button>
       </div>
-      {result?.optimalArea && cityMap && (
-        <button
-          className="poi-launch"
-          onClick={() => {
-            setFocusArea(true);
-            setTall(false);
-            setExplore(signature);
-            panel.current?.scrollTo(0, 0);
-          }}
-        >
-          <Trees size={20} />
-          Что есть в этой зоне?
-          <ChevronRight size={17} />
-        </button>
-      )}
       {(expanded ? points : points.slice(0, 4)).map((p, i) => {
         const Transport = transportIcons[p.transport] || Bus;
         return (
@@ -504,7 +492,8 @@ export default function Pilot() {
             </button>
           </div>
         ) : (
-          <button className="text subdued" onClick={() => setReset(true)}>
+          <button className="restart" onClick={() => setReset(true)}>
+            <RotateCcw size={17} />
             Начать заново
           </button>
         ))}
@@ -554,16 +543,6 @@ export default function Pilot() {
         onGroup={setOpenGroup}
         onEdit={edit}
       >
-        {!picking && (
-          <button
-            className="recenter"
-            aria-label="Вернуть карту в исходное положение"
-            title="Вернуть карту в исходное положение"
-            onClick={() => setReframe((n) => n + 1)}
-          >
-            <LocateFixed size={21} />
-          </button>
-        )}
         {picking ? (
           <div className="map-prompt">
             Выберите точку на карте<button onClick={cancelPicking}>Отмена</button>
@@ -577,7 +556,14 @@ export default function Pilot() {
                   {status}
                 </div>
                 {result && !result.optimalArea && (
-                  <span className="advice">Увеличьте лимит одной из точек на 5–10 минут</span>
+                  <span className="advice">
+                    {points.length > 1 && "Пока нет места, откуда вы успеете ко всем точкам. "}
+                    {canExtend
+                      ? "Сдвиньте ползунок вправо на 5–10 минут или смените транспорт."
+                      : points.length > 1
+                        ? "Смените транспорт или удалите одну из точек."
+                        : "Смените транспорт или уточните адрес."}
+                  </span>
                 )}
                 {result?.optimalArea && (
                   <span>
@@ -586,10 +572,28 @@ export default function Pilot() {
                       : "По прогнозу, из зелёной зоны вы успеете ко всем точкам за выбранное время."}
                   </span>
                 )}
-                {result && showContours && (
+                {result?.optimalArea && showContours && (
                   <span>Пунктиром показана зона каждой точки в цвете её метки.</span>
                 )}
                 {approx && <span>Оценка по прямой без учёта дорог</span>}
+                {result?.optimalArea && cityMap && (
+                  <button
+                    className="poi-launch"
+                    onClick={() => {
+                      setFocusArea(true);
+                      setTall(false);
+                      setFolded(false);
+                      setReset(false);
+                      setOpenGroup([]);
+                      setExplore(signature);
+                      panel.current?.scrollTo(0, 0);
+                    }}
+                  >
+                    <Trees size={20} />
+                    Что есть в этой зоне?
+                    <ChevronRight size={17} />
+                  </button>
+                )}
                 {area.isError && (
                   <button className="retry-zone" onClick={() => setRetry((r) => r + 1)}>
                     Повторить расчёт

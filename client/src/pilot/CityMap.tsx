@@ -1,4 +1,5 @@
 import { addVector, drawZones } from "./basemap";
+import { Info, X } from "lucide-react";
 import L from "leaflet";
 import { useEffect, useRef, useState } from "react";
 import type { GeocodeResult } from "@/lib/map-utils";
@@ -45,6 +46,12 @@ export default function CityMap(props: Props) {
   callbacks.current = props;
   const [vector, setVector] = useState<import("maplibre-gl").Map>();
   const wasEditing = useRef(false);
+  const [credits, setCredits] = useState<"auto" | "open" | "closed">("auto");
+  useEffect(() => {
+    if (!vector || credits !== "auto") return;
+    const id = setTimeout(() => setCredits("closed"), 5500);
+    return () => clearTimeout(id);
+  }, [credits, vector]);
   const [unavailable, setUnavailable] = useState(false);
   const { points, area, selected, preview, showContours, collapsed } = props;
   useEffect(() => {
@@ -56,6 +63,12 @@ export default function CityMap(props: Props) {
     }).setView([55.746, 37.578], 12));
     props.onReady(m);
     m.attributionControl.setPrefix(false);
+    const attribution = m.attributionControl.getContainer();
+    if (attribution) {
+      attribution.id = "map-credits";
+      attribution.addEventListener("focusin", () => setCredits("open"));
+      attribution.addEventListener("mouseenter", () => setCredits("open"));
+    }
     L.control.zoom({ position: "bottomleft", zoomInTitle: "Приблизить", zoomOutTitle: "Отдалить" }).addTo(m);
     const tiles = L.tileLayer(
       import.meta.env.VITE_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
@@ -210,9 +223,13 @@ export default function CityMap(props: Props) {
         m.setView(m.unproject(pos, zoom), zoom, { animate: false });
       } else {
         const narrow = w - right < 570;
+        const legend = element.parentElement?.querySelector(".map-status");
+        const top = legend
+          ? legend.getBoundingClientRect().bottom - element.getBoundingClientRect().top + 24
+          : 60;
         m.fitBounds(bounds, {
           animate: false,
-          paddingTopLeft: [narrow ? 16 : 56, Math.min(props.browsing ? 60 : narrow ? 109 : 128, h * 0.35)],
+          paddingTopLeft: [narrow ? 16 : 56, Math.min(top, h * 0.48)],
           paddingBottomRight: [right + (narrow ? 20 : 52), Math.min(narrow ? 83 : 98, h * 0.23)],
           maxZoom: showContours ? 14 : 16,
         });
@@ -255,12 +272,24 @@ export default function CityMap(props: Props) {
       </svg>
       <div
         className="map"
+        data-credits={vector ? credits : "fixed"}
         data-basemap={vector ? "vector" : "raster"}
         ref={container}
         aria-label="Карта. Выберите точку или воспользуйтесь поиском"
       />
       {unavailable && !vector && (
         <span className="tile-error">Не удалось загрузить карту. Проверьте подключение.</span>
+      )}
+      {vector && (
+        <button
+          className="credits-toggle"
+          aria-label={credits === "closed" ? "Источники карты" : "Скрыть источники карты"}
+          aria-expanded={credits !== "closed"}
+          aria-controls="map-credits"
+          onClick={() => setCredits(credits === "closed" ? "open" : "closed")}
+        >
+          {credits === "closed" ? <Info size={18} /> : <X size={16} />}
+        </button>
       )}
       {props.children}
     </div>

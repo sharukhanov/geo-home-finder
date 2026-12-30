@@ -995,7 +995,7 @@
   }
 }
 @media (max-height: 500px) and (max-width: 860px) {
-  .pilot .map-status span {
+  .pilot .map-status span:not(.advice) {
     display: none;
   }
   .pilot .map-status:has(.retry-zone) span {
@@ -1070,16 +1070,6 @@
 }
 .pilot .map-status i {
   border-radius: 50%;
-}
-.pilot .recenter {
-  position: absolute;
-  bottom: 108px;
-  left: var(--gap);
-  width: 42px;
-  height: 42px;
-  background: var(--ink);
-  box-shadow: var(--shade);
-  border-radius: 12px;
 }
 .pilot .focus-area {
   bottom: 15px;
@@ -1166,10 +1156,6 @@
   .pilot .focus-area {
     bottom: 28px;
   }
-  .pilot .recenter {
-    left: 12px;
-    min-height: 40px;
-  }
   .pilot aside {
     border-radius: 23px 23px 0 0;
   }
@@ -1200,18 +1186,10 @@
   .pilot aside[data-tall="true"] {
     max-height: calc(var(--app-h, 100dvh) * 0.81);
   }
-  .pilot .city .map .leaflet-control-attribution {
-    margin-bottom: 0;
-  }
   .pilot .city .map .leaflet-control-zoom a {
     width: 40px;
     height: 40px;
     line-height: 40px;
-  }
-  .pilot .recenter {
-    bottom: 104px;
-    width: 40px;
-    height: 40px;
   }
   .pilot .city:has(.map-status) .show-panel {
     bottom: 76px;
@@ -1279,9 +1257,6 @@
   .pilot .first p {
     display: none;
   }
-  .pilot .recenter {
-    display: none;
-  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .pilot .inner {
@@ -1325,10 +1300,68 @@
   left: 0;
   top: 0;
 }
-.pilot .map .leaflet-control-attribution {
-  font-size: 10px;
+.pilot .city .map .leaflet-control-attribution {
+  font-size: 12px;
   line-height: 1.55;
-  border-radius: 6px 0 0 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  margin: 0 0 60px;
+  max-width: calc(100vw - 80px);
+  text-align: right;
+}
+.pilot .city {
+  --credits-right: calc(var(--width) + 2 * var(--gap));
+}
+.pilot.collapsed .city {
+  --credits-right: var(--gap);
+}
+.pilot .map .leaflet-bottom.leaflet-right {
+  right: var(--credits-right);
+}
+.pilot .map[data-credits="closed"] .leaflet-control-attribution {
+  display: none;
+}
+.pilot .city .map[data-credits="fixed"] .leaflet-control-attribution {
+  margin-bottom: 0;
+  padding: 1px 5px;
+  border-radius: 6px 6px 0 0;
+  font-size: 11px;
+}
+.pilot .city:has([data-credits="fixed"]) .focus-area {
+  bottom: 23px;
+}
+.pilot .credits-toggle {
+  position: absolute;
+  bottom: 15px;
+  right: var(--credits-right);
+  min-height: 38px;
+  width: 38px;
+  border-radius: 12px;
+  color: #d5e6f3;
+  background: var(--ink);
+  box-shadow: var(--shade);
+}
+@media (max-width: 860px) {
+  .pilot .city {
+    --credits-right: var(--gap);
+  }
+  .pilot .city .credits-toggle {
+    bottom: 16px;
+  }
+  .pilot .city .focus-area {
+    right: calc(var(--gap) + 48px);
+    bottom: 16px;
+  }
+  .pilot .city .show-panel {
+    bottom: 64px;
+  }
+  .pilot .city .map .leaflet-control-attribution {
+    margin-bottom: 62px;
+    font-size: 12px;
+  }
+  .pilot.collapsed .city .map[data-basemap="vector"] .leaflet-control-attribution {
+    margin-bottom: 130px;
+  }
 }
 .pilot .map .leaflet-control-attribution a:hover {
   color: var(--mint);
@@ -1359,9 +1392,6 @@
   .pilot .map .pilot-pin {
     margin-left: -13.5px !important;
     margin-top: -28px !important;
-  }
-  .pilot .map .leaflet-control-attribution {
-    font-size: 9px;
   }
 }
 
@@ -1479,21 +1509,44 @@
 }
 
 .pilot .poi-launch {
-  background: #193d40;
-  color: var(--mint);
+  pointer-events: auto;
   width: 100%;
-  border-radius: 12px;
-  padding: 0 14px;
-  min-height: 46px;
-  font-weight: 600;
+  margin: 12px 0 0;
+  padding: 0 12px;
+  min-height: 44px;
+  border-radius: 11px;
   justify-content: flex-start;
-  margin: 0 0 16px;
+  background: #ffe5a7;
+  color: #112333;
+  font-weight: 650;
+  font-size: 15px;
 }
 .pilot .poi-launch:hover {
-  background: #205053;
+  background: #ffedc3;
+  color: #081925;
 }
 .pilot .poi-launch svg:last-child {
   margin-left: auto;
+}
+.pilot .restart {
+  width: 100%;
+  margin-top: 12px;
+  border: 1px solid #7990a3;
+  border-radius: 12px;
+  min-height: 46px;
+  font-weight: 600;
+  color: #f1f8fe;
+  background: #1b3244;
+}
+.pilot .restart:hover {
+  background: #294659;
+  color: white;
+}
+.pilot .restart svg {
+  color: var(--mint);
+}
+.pilot .map-status:has(.advice) div {
+  color: #ffe5a7;
 }
 .pilot .poi-panel {
   top: auto;
@@ -1605,8 +1658,8 @@
 }
 @media (max-width: 860px) {
   .pilot .poi-launch {
-    margin: 0 0 10px;
-    min-height: 42px;
+    margin: 9px 0 0;
+    min-height: 40px;
     font-size: 14px;
   }
   .pilot .poi-panel {
