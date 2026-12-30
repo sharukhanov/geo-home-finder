@@ -4,6 +4,9 @@ import type { MultiPolygon } from "geojson";
 import {
   collect,
   groupPlaces,
+  countFilters,
+  filterOf,
+  toggleFilters,
   tilesFor,
   source,
   loadTile,
@@ -127,6 +130,27 @@ test("Соседние метки по разные стороны сетки о
     groupPlaces([p, q, r], (t) => ({ x: t.longitude * scale, y: t.latitude * scale }));
   assert.deepEqual(groups(1), [[p, q], [r]]);
   assert.deepEqual(groups(30), [[p], [q], [r]]);
+});
+
+test("Парки, кофейни и магазины включаются независимо и считаются в одной группе", () => {
+  const filters = toggleFilters(toggleFilters(["parks"], ["coffee"]), ["food"]);
+  const items = ["park", "supermarket", "cafe", "coffee_shop", "coffee_shop"].map((subclass, i) => ({
+    ...point(String(i), 37.551, 55.701),
+    ...placeDetails({ subclass })!,
+  }));
+  const active = items.filter((p) => filters.includes(filterOf(p)));
+  const cells = groupPlaces(active, () => ({ x: 10, y: 15 }));
+  assert.equal(cells.length, 1);
+  assert.equal(cells[0].length, 4);
+  assert.deepEqual(Object.fromEntries(countFilters(cells[0])), { parks: 1, coffee: 2, food: 1 });
+  assert.deepEqual(toggleFilters(filters, ["coffee"]), ["parks", "food"]);
+  assert.deepEqual(toggleFilters(filters, filters), []);
+});
+
+test("Выбор всех заведений сохраняет другие категории и исключает повтор кофеен", () => {
+  const selection = toggleFilters(["parks", "coffee", "food", "malls"], ["cafes", "coffee", "restaurants"]);
+  assert.deepEqual(selection, ["parks", "coffee", "food", "malls", "cafes", "restaurants"]);
+  assert.deepEqual(toggleFilters(selection, ["cafes", "coffee", "restaurants"]), ["parks", "food", "malls"]);
 });
 
 test("Инфраструктура обращается только к OpenFreeMap и повторно использует тайл", async (t) => {

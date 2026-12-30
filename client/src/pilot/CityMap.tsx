@@ -8,7 +8,6 @@ import { pointColor, type Area, type Point } from "./model";
 type Props = {
   onReady: (map: L.Map) => void;
   browsing: boolean;
-  reframe: number;
   children?: React.ReactNode;
   points: Point[];
   area?: Area;
@@ -41,7 +40,6 @@ function pin(text: string, color: string, index?: number | string) {
 export default function CityMap(props: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map>();
-  const lastFrame = useRef(props.reframe);
   const callbacks = useRef(props);
   callbacks.current = props;
   const [vector, setVector] = useState<import("maplibre-gl").Map>();
@@ -107,8 +105,6 @@ export default function CityMap(props: Props) {
   useEffect(() => {
     const m = map.current!;
     m.invalidateSize({ animate: false });
-    const resetFrame = props.reframe !== lastFrame.current;
-    lastFrame.current = props.reframe;
     const layer = L.featureGroup().addTo(m);
     // Match the polygon used for point containment even at low zoom.
     const geometryStyle: L.PolylineOptions = { smoothFactor: 0 };
@@ -195,7 +191,7 @@ export default function CityMap(props: Props) {
         : layer.getBounds();
     // The map extends under the floating panel. Only fit into unobstructed space.
     const element = m.getContainer();
-    const moving = wasEditing.current && props.editing && !!selected && !resetFrame;
+    const moving = wasEditing.current && props.editing && !!selected;
     wasEditing.current = props.editing && !!selected;
     function frame() {
       m.invalidateSize({ animate: false });
@@ -208,7 +204,7 @@ export default function CityMap(props: Props) {
         ? L.latLng(selected.latitude, selected.longitude)
         : L.latLng([55.746, 37.578]);
       // Keep the user's framing while picking a home or waiting for the new polygons.
-      if (!selected && (props.picking || (points.length && !area && !resetFrame))) return;
+      if (!selected && (props.picking || (points.length && !area))) return;
       if (selected || !bounds.isValid()) {
         if (moving) {
           m.panInside(destination, {
@@ -236,7 +232,13 @@ export default function CityMap(props: Props) {
       }
     }
     frame();
-    const observer = new ResizeObserver(frame);
+    // Keep the inspected neighbourhood in view when the mobile filter panel changes height.
+    let width = element.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (props.browsing && element.clientWidth === width) m.invalidateSize({ animate: false });
+      else frame();
+      width = element.clientWidth;
+    });
     observer.observe(element);
     return () => {
       observer.disconnect();
@@ -251,7 +253,6 @@ export default function CityMap(props: Props) {
     collapsed,
     props.browsing,
     props.picking,
-    props.reframe,
     props.editing,
     props.editingId,
   ]);

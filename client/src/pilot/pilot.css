@@ -1575,6 +1575,43 @@
 .pilot .amenities-heading button:last-child {
   margin-right: -8px;
 }
+.pilot .poi-selection {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  margin: -6px 0 10px;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.pilot .poi-legend {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--stroke) transparent;
+}
+.pilot .poi-legend button {
+  gap: 4px;
+  padding: 0 6px;
+  min-height: 34px;
+  white-space: nowrap;
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 600;
+}
+.pilot .poi-legend button:focus-visible {
+  outline-offset: -2px;
+}
+.pilot .poi-legend button:hover {
+  background: var(--stroke);
+}
+.pilot .poi-clear {
+  min-width: 34px;
+  margin-left: auto;
+}
 .pilot .poi-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1593,7 +1630,7 @@
   line-height: 1.15;
 }
 .pilot .poi-grid button > svg:first-child {
-  color: #ffe5a7;
+  color: var(--poi-color);
 }
 .pilot .poi-grid button.poi-section {
   display: grid;
@@ -1626,7 +1663,7 @@
   margin-left: auto;
 }
 .pilot .poi-grid [aria-pressed="true"] {
-  background: #60edc0;
+  background: var(--poi-color);
   color: #091c24;
 }
 .pilot .poi-grid button[aria-pressed="true"] > svg:first-child {
@@ -1651,21 +1688,71 @@
 .pilot .amenities a {
   text-decoration: underline;
 }
-.pilot .map .poi-marker span {
+.pilot .map .poi-dot {
   display: grid;
   place-items: center;
   height: 100%;
-  background: #ffe5a7;
   border: 2px solid #142634;
   color: #0a1a29;
   box-shadow: 0 2px 6px #05131ebb;
   border-radius: 50%;
   font-weight: 740;
-  font-size: 14px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
-.pilot .map .poi-marker:hover span,
-.pilot .map .poi-marker:focus span {
-  background: white;
+.pilot .map .poi-dot > svg {
+  width: 19px;
+  height: 19px;
+}
+.pilot .map .poi-dot.mixed {
+  color: white;
+  background: #102433;
+  border: 0;
+}
+.pilot .map .poi-dot.mixed > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.pilot .map .poi-dot b {
+  position: absolute;
+  bottom: -3px;
+  right: -3px;
+  min-width: 17px;
+  padding: 0 3px;
+  text-align: center;
+  color: white;
+  background: var(--ink);
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 16px;
+}
+.pilot .map .poi-marker:is(:hover, :focus-visible) .poi-dot {
+  outline: 2px solid white;
+}
+.pilot .map .poi-tooltip {
+  padding: 8px 12px;
+  background: #102433;
+  border: 0;
+  border-radius: 10px;
+  box-shadow: var(--shade);
+  font-size: 13px;
+}
+.pilot .map .poi-tooltip:before {
+  display: none;
+}
+.pilot .map .poi-tooltip > div > div,
+.pilot .map .poi-description small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 22px;
+}
+.pilot .map .poi-tooltip b {
+  margin-left: auto;
+  padding-left: 6px;
 }
 .pilot .map .poi-description .leaflet-popup-content-wrapper,
 .pilot .map .poi-description .leaflet-popup-tip {
@@ -1679,8 +1766,8 @@
   overflow-wrap: anywhere;
   font-size: 15px;
 }
-.pilot .map .poi-description small {
-  color: #ffe5a7;
+.pilot .map .poi-description strong + small {
+  margin-top: 8px;
 }
 .pilot .map .poi-description strong {
   display: block;
@@ -1706,6 +1793,13 @@
   }
   .pilot .amenities-heading h2 {
     font-size: 20px;
+  }
+  .pilot .poi-selection {
+    margin: -3px 0 6px;
+  }
+  .pilot .poi-legend button {
+    padding: 0 4px;
+    gap: 3px;
   }
   .pilot .poi-grid button {
     min-height: 44px;

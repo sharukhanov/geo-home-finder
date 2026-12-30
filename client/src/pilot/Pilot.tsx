@@ -108,7 +108,8 @@ export default function Pilot() {
     new URLSearchParams(location.search).get("example") === "1" ? examples : null,
   );
   const [cityMap, setMap] = useState<import("leaflet").Map>();
-  const [explore, setExplore] = useState<string>();
+  const [explore, setExplore] = useState<string | undefined>();
+  const restoreFilters = useRef(new URLSearchParams(location.search).has("poi"));
   const [expanded, setExpanded] = useState(false);
   function exampleMode(enabled: boolean) {
     const url = new URL(location.href);
@@ -120,7 +121,6 @@ export default function Pilot() {
     setFocusArea(true);
     go(origin);
   }
-  const [reframe, setReframe] = useState(0);
   const [view, setView] = useState<View>(origin);
   const [picking, setPicking] = useState(false);
   const [tall, setTall] = useState(false);
@@ -162,6 +162,11 @@ export default function Pilot() {
   const ready = !!(config.data && (demo || saved.data));
   const [retry, setRetry] = useState(0);
   const signature = journeyKey(points);
+  useEffect(() => {
+    if (!ready || !restoreFilters.current) return;
+    restoreFilters.current = false;
+    if (points.length) setExplore(signature);
+  }, [ready, signature, points.length]);
   const [settled, setSettled] = useState(signature);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(signature), 350);
@@ -529,7 +534,6 @@ export default function Pilot() {
       <CityMap
         onReady={setMap}
         browsing={browsing}
-        reframe={reframe}
         points={points}
         area={editing?.id ? undefined : result}
         editingId={editing?.id}
@@ -644,7 +648,6 @@ export default function Pilot() {
             key={signature}
             area={result.optimalArea}
             map={cityMap}
-            reframe={() => setReframe((n) => n + 1)}
             close={() => setExplore(undefined)}
           />
         ) : (

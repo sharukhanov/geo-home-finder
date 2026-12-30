@@ -26,18 +26,22 @@ import {
   Beer,
   ChevronRight,
   ArrowLeft,
+  RotateCcw,
   X,
 } from "lucide-react";
-import L from "leaflet";
+import type L from "leaflet";
+import { markers, type MarkerKey } from "./poiMarkers";
 import type { MultiPolygon } from "geojson";
 import {
-  groupPlaces,
+  countFilters,
+  filterOf,
+  toggleFilters,
   collect,
   tilesFor,
   loadTile,
   source,
   type Category,
-  type Venue,
+  type PlaceFilter as Filter,
   type Place,
 } from "./places";
 
@@ -54,7 +58,6 @@ const groups: [Category, string, typeof Trees][] = [
   ["dining", "Где поесть", Utensils],
 ];
 
-type Filter = Category | Venue;
 type Option = [Filter, string, typeof Trees];
 const venues: Option[] = [
   ["entertainment", "Все места", Ticket],
@@ -82,12 +85,49 @@ const sections = new Map<Filter, Option[]>([
   ["entertainment", venues],
   ["dining", dining],
 ]);
-const sectionByFilter = new Map<Filter, { title: string; options: Option[] }>();
-for (const [id, title] of groups) {
-  const options = sections.get(id);
-  if (!options) continue;
-  const section = { title, options };
-  for (const [filter] of options) sectionByFilter.set(filter, section);
+const optionsById = new Map<Filter, Option>();
+for (const option of [...venues, ...dining, ...groups]) optionsById.set(option[0], option);
+const colors: Record<Filter, string> = {
+  parks: "#78e79c",
+  food: "#70c6ff",
+  kids: "#ffb5d8",
+  school: "#cdb1ff",
+  sports: "#ffd85f",
+  transport: "#5ee4e8",
+  health: "#ff8c90",
+  pharmacy: "#b4e970",
+  dining: "#ffc882",
+  entertainment: "#cdb1ff",
+  cafes: "#f9df75",
+  coffee: "#ffad64",
+  restaurants: "#ff8581",
+  quick: "#ffc3af",
+  courts: "#b9c9ff",
+  bakeries: "#ffa7d4",
+  bars: "#d09bff",
+  malls: "#91adff",
+  cinemas: "#e797ff",
+  theatres: "#ff799c",
+  culture: "#73e4d3",
+  games: "#be99ff",
+  family: "#dae66f",
+  nightlife: "#efa2c4",
+};
+function readFilters() {
+  const raw = new URLSearchParams(location.search).get("poi") ?? "";
+  return Array.from(
+    new Set(
+      raw
+        .split(",")
+        .filter((id): id is Filter => optionsById.has(id as Filter) && !sections.has(id as Filter)),
+    ),
+  );
+}
+function updateFilters(ids: Filter[] | null) {
+  const url = new URL(location.href);
+  if (ids) url.searchParams.set("poi", ids.join(","));
+  else url.searchParams.delete("poi");
+  history.replaceState(history.state, "", url);
 }
 
 const guidance: Partial<Record<Filter, string>> = {
@@ -100,91 +140,25 @@ function countLabel(count: number) {
   return form === "one" ? "место" : form === "few" ? "места" : "мест";
 }
 
-function placeTitle({ venueLabel, displayName }: Place) {
-  return venueLabel && venueLabel !== displayName ? venueLabel + " — " + displayName : displayName;
-}
-
-function markers(map: L.Map, places: Place[], icon: SVGElement, label: string) {
-  const layer = L.layerGroup().addTo(map);
-  function reserve() {
-    const el = map.getContainer(),
-      aside = el.closest(".pilot")?.querySelector("aside");
-    return aside && parseFloat(getComputedStyle(el).getPropertyValue("--reserve"))
-      ? Math.max(0, el.getBoundingClientRect().right - aside.getBoundingClientRect().left)
-      : 0;
-  }
-  function draw() {
-    layer.clearLayers();
-    // Anchor groups on a real POI, so the marker never lands in a hole of the zone.
-    const zoom = map.getZoom();
-    const groups = groupPlaces(places, (p) => map.project([p.latitude, p.longitude], zoom));
-    for (const cell of groups) {
-      const p = cell[0],
-        latlng = L.latLng(p.latitude, p.longitude);
-      const many = cell.length > 1;
-      const node = document.createElement("span");
-      if (many) node.textContent = String(cell.length);
-      else node.append(icon.cloneNode(true));
-      const title = many ? label + " (" + cell.length + ")" : placeTitle(p);
-      const marker = L.marker(latlng, {
-        icon: L.divIcon({ className: "poi-marker", html: node, iconSize: [34, 34] }),
-        title,
-        alt: title,
-        bubblingMouseEvents: false,
-      }).addTo(layer);
-      marker.getElement()?.setAttribute("aria-label", title);
-      if (many && zoom < map.getMaxZoom()) {
-        marker.on("click", () => {
-          const next = Math.min(zoom + 2, map.getMaxZoom());
-          map.setView(map.unproject(map.project(latlng, next).add([reserve() / 2, 0]), next), next, {
-            animate: false,
-          });
-        });
-      } else {
-        const content = document.createElement("div");
-        const category = document.createElement("small");
-        category.textContent = !many && p.venueLabel && p.venueLabel !== p.displayName ? p.venueLabel : label;
-        content.append(category);
-        for (const place of cell) {
-          const name = document.createElement("strong");
-          name.textContent = many ? placeTitle(place) : place.displayName;
-          content.append(name);
-        }
-        marker.bindPopup(content, {
-          className: "poi-description",
-          maxWidth: 215,
-          offset: [0, -12],
-          autoPanPaddingTopLeft: L.point(14, 58),
-          autoPanPaddingBottomRight: L.point(reserve() + 16, 24),
-        });
-      }
-    }
-  }
-  draw();
-  map.on("zoomend", draw);
-  return () => {
-    map.off("zoomend", draw);
-    layer.remove();
-  };
-}
-
 const pageSize = 56;
 export default function Amenities({
   map,
   area,
   close,
-  reframe,
 }: {
   map: L.Map;
   area: MultiPolygon;
   close: () => void;
-  reframe: () => void;
 }) {
-  const [category, select] = useState<Filter>("parks");
-  const previous = useRef<Filter>("parks");
-  const section = sectionByFilter.get(category);
-  const options = section?.options ?? groups;
-  const heading = section?.title ?? "Что есть в этой зоне?";
+  const [selected, select] = useState<Filter[]>(readFilters);
+  const [section, openSection] = useState<Filter | null>(null);
+  const options = section ? sections.get(section)! : groups;
+  const heading = section ? optionsById.get(section)![1] : "Что есть в этой зоне?";
+  const legend = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    updateFilters(selected);
+  }, [selected]);
+  useEffect(() => () => updateFilters(null), []);
   const [status, setStatus] = useState<"loading" | "ready" | "failed" | "large" | "more">("loading");
   const [items, setItems] = useState<Place[]>([]);
   const [attempt, retry] = useState(0);
@@ -237,36 +211,36 @@ export default function Amenities({
     return () => ctrl.abort();
   }, [area, attempt]);
 
-  const label = options.find((g) => g[0] === category)![1];
-  const buckets = useMemo(() => {
-    const data = new Map<Filter, Place[]>();
-    for (const [id] of [...groups, ...venues, ...dining]) data.set(id, []);
-    for (const place of items) {
-      data.get(place.category)!.push(place);
-      if (place.venue) data.get(place.venue)!.push(place);
-    }
-    return data;
-  }, [items]);
-  const active = buckets.get(category)!;
-  function choose(id: Filter) {
-    if (!section && sections.has(id)) previous.current = category;
-    select(id);
-    reframe();
-  }
+  const counts = useMemo(() => countFilters(items), [items]);
+  const active = useMemo(() => {
+    const filters = new Set(selected);
+    return items.filter((p) => filters.has(filterOf(p)));
+  }, [items, selected]);
+
   useEffect(() => {
     const container = grid.current?.closest("aside");
     if (container) container.scrollTop = 0;
   }, [section]);
   useEffect(() => {
-    const icon = grid.current?.querySelector<SVGElement>('button[aria-pressed="true"] svg');
-    if (icon) return markers(map, active, icon, label);
-  }, [map, active, label]);
+    if (!legend.current || !selected.length) return;
+    const keys = new Map<Filter, MarkerKey>();
+    for (const id of selected) {
+      const icon = legend.current.querySelector<SVGElement>('[data-filter="' + id + '"] svg')!;
+      keys.set(id, { label: optionsById.get(id)![1], color: colors[id], icon });
+    }
+    return markers(map, active, keys);
+  }, [map, active, selected]);
+  function toggle(targets: Filter[]) {
+    select((current) => toggleFilters(current, targets));
+  }
+  const totalLabel = active.length + " " + countLabel(active.length);
+  const hint = selected.length === 1 ? guidance[selected[0]] : undefined;
 
   return (
     <section className="amenities" aria-label={heading}>
       <div className="amenities-heading">
         {section && (
-          <button aria-label="Назад к инфраструктуре" onClick={() => choose(previous.current)}>
+          <button aria-label="Назад к инфраструктуре" onClick={() => openSection(null)}>
             <ArrowLeft size={20} />
           </button>
         )}
@@ -275,23 +249,67 @@ export default function Amenities({
           <X size={20} />
         </button>
       </div>
+      <div className="poi-selection">
+        {!selected.length && <span>Выберите одну или несколько категорий</span>}
+        <div ref={legend} className="poi-legend" aria-label="На карте" role="group">
+          {selected.map((id) => {
+            const [, label, Icon] = optionsById.get(id)!;
+            return (
+              <button
+                key={id}
+                data-filter={id}
+                style={{ color: colors[id] }}
+                aria-label={"Убрать с карты «" + label + "»"}
+                onClick={() => toggle([id])}
+              >
+                <Icon size={17} />
+                {label}
+                <X size={13} />
+              </button>
+            );
+          })}
+        </div>
+        {!!selected.length && (
+          <button
+            className="poi-clear"
+            title="Сбросить все фильтры"
+            aria-label="Сбросить все фильтры"
+            onClick={() => select([])}
+          >
+            <RotateCcw size={17} />
+          </button>
+        )}
+      </div>
       <div className="poi-grid" ref={grid}>
         {options.map(([id, text, Icon]) => {
-          const count = buckets.get(id)!.length;
+          const children = sections.get(id);
+          const targets: Filter[] = children
+            ? children.filter(([key]) => key !== id).map(([key]) => key)
+            : [id];
+          const count = targets.reduce((n, key) => n + (counts.get(key) ?? 0), 0);
+          const chosen = targets.filter((key) => selected.includes(key)).length;
+          const pressed = chosen === targets.length;
           const drillDown = !section && sections.has(id);
           const total = status === "ready" ? count : count ? count + "+" : "…";
           return (
             <button
               key={id}
               className={drillDown ? "poi-section" : undefined}
-              onClick={() => choose(id)}
-              aria-pressed={drillDown ? undefined : category === id}
+              style={{ "--poi-color": colors[id] } as React.CSSProperties}
+              onClick={() => (drillDown ? openSection(id) : toggle(targets))}
+              aria-pressed={drillDown ? undefined : pressed}
             >
               <Icon size={18} />
               <span>{text}</span>
               <b>
-                {total}
-                {drillDown && status === "ready" && " " + countLabel(count)}
+                {drillDown && chosen ? (
+                  "Выбрано " + chosen + " из " + targets.length
+                ) : (
+                  <>
+                    {total}
+                    {drillDown && status === "ready" && " " + countLabel(count)}
+                  </>
+                )}
               </b>
               {drillDown && <ChevronRight size={17} />}
             </button>
@@ -314,10 +332,19 @@ export default function Amenities({
           </>
         )}
         {status === "ready" &&
-          (!active.length
-            ? "В этой категории на карте нет меток внутри зоны."
-            : (guidance[category] ??
-              "Нажмите на число, чтобы приблизить, или на значок, чтобы узнать название."))}
+          (selected.length === 0 ? (
+            "Метки появятся внутри оптимальной зоны проживания."
+          ) : !active.length ? (
+            "В этой зоне нет меток выбранных категорий."
+          ) : (
+            <>
+              На карте {totalLabel}.{" "}
+              {hint ??
+                (selected.length > 1
+                  ? "Цвета кольца показывают категории. Нажмите на число, чтобы приблизить."
+                  : "Нажмите на группу, чтобы приблизить, или на значок, чтобы узнать название.")}
+            </>
+          ))}
       </div>
       <small>
         По меткам{" "}

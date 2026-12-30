@@ -17,6 +17,7 @@ export type Category =
 type Leisure = "malls" | "cinemas" | "theatres" | "culture" | "games" | "family" | "nightlife";
 type Dining = "cafes" | "coffee" | "restaurants" | "quick" | "courts" | "bakeries" | "bars";
 export type Venue = Leisure | Dining;
+export type PlaceFilter = Category | Venue;
 export type Place = {
   id: string;
   category: Category;
@@ -26,6 +27,30 @@ export type Place = {
   latitude: number;
   longitude: number;
 };
+
+// Keep only individual filters in the selection. "All" is a bulk action, never a second layer.
+export function toggleFilters(current: PlaceFilter[], targets: PlaceFilter[]) {
+  const next = new Set(current);
+  const remove = targets.every((id) => next.has(id));
+  for (const id of targets) {
+    if (remove) next.delete(id);
+    else next.add(id);
+  }
+  return Array.from(next);
+}
+
+export function filterOf(place: Place) {
+  return place.venue ?? place.category;
+}
+
+export function countFilters(places: Place[]) {
+  const counts = new Map<PlaceFilter, number>();
+  for (const place of places) {
+    const id = filterOf(place);
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return counts;
+}
 type Kind =
   | [Exclude<Category, "entertainment" | "dining">, string]
   | ["entertainment", string, Leisure]
