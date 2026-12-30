@@ -12,17 +12,15 @@
 
 import fs from "fs";
 import path from "path";
-import { MemStorage } from "./storage";
+import { MemStorage, MAX_EVENTS } from "./storage";
 import type { AttractionPoint, Zone, Feedback, InsertEvent } from "@shared/schema";
-
-/** Events are the only unbounded table; keep the newest and drop the rest. */
-const MAX_EVENTS = 100_000;
 
 /** Coalesce a burst of writes into one, so a page load isn't many fsyncs. */
 const SAVE_DEBOUNCE_MS = 1_000;
 
 interface Snapshot {
   version: 1;
+  truncated?: boolean;
   points: AttractionPoint[];
   zones: Zone[];
   feedback: Feedback[];
@@ -32,7 +30,9 @@ interface Snapshot {
 export class FileStorage extends MemStorage {
   private readonly file: string;
   private timer: NodeJS.Timeout | null = null;
-  private writing = false;
+  private writing?: Promise<void>;
+  private writeFailed = false;
+  private readFailed = false;
   private dirty = false;
 
   constructor(file: string) {
@@ -49,6 +49,7 @@ export class FileStorage extends MemStorage {
       if (err?.code !== "ENOENT") {
         // A corrupt or unreadable file must not take the app down, but losing
         // data silently is worse than a loud log.
+        this.readFailed = true;
         console.error(`!!! could not read ${this.file}:`, err);
       }
       return;
@@ -57,8 +58,17 @@ export class FileStorage extends MemStorage {
     let snapshot: Snapshot;
     try {
       snapshot = JSON.parse(raw);
+      if (
+        snapshot?.version !== 1 ||
+        ![snapshot.points, snapshot.zones, snapshot.feedback, snapshot.events].every(
+          (rows) =>
+            rows === undefined || (Array.isArray(rows) && rows.every((r) => r && typeof r === "object")),
+        )
+      )
+        throw Error("snapshot");
     } catch (err) {
-      console.error(`!!! ${this.file} is not valid JSON — starting empty:`, err);
+      this.readFailed = true;
+      console.error("Snapshot could not be parsed. Overwrites disabled.");
       return;
     }
 
@@ -74,7 +84,10 @@ export class FileStorage extends MemStorage {
       this.feedback.set(entry.id, { ...entry, createdAt: new Date(entry.createdAt) });
       this.currentFeedbackId = Math.max(this.currentFeedbackId, entry.id + 1);
     }
-    this.events = (snapshot.events ?? []).map((e) => ({ ...e, createdAt: new Date(e.createdAt) }));
+    this.truncated = !!snapshot.truncated || (snapshot.events?.length ?? 0) > MAX_EVENTS;
+    this.events = (snapshot.events ?? [])
+      .slice(-MAX_EVENTS)
+      .map((e) => ({ ...e, createdAt: new Date(e.createdAt) }));
 
     console.log(
       `storage: loaded ${this.attractionPoints.size} places, ${this.feedback.size} ratings, ` +
@@ -83,32 +96,53 @@ export class FileStorage extends MemStorage {
   }
 
   protected override onChange(): void {
-    if (this.events.length > MAX_EVENTS) {
-      this.events = this.events.slice(-MAX_EVENTS);
-    }
     this.dirty = true;
-    if (this.timer) return;
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.save();
-    }, SAVE_DEBOUNCE_MS);
-    // Don't hold the process open just for a pending snapshot.
-    this.timer.unref?.();
+    if (this.timer || this.readFailed) return;
+    this.timer = setTimeout(
+      () => {
+        this.timer = null;
+        void this.save().catch(() => {
+          this.onChange();
+        });
+      },
+      this.writeFailed ? 10000 : SAVE_DEBOUNCE_MS,
+    );
+    this.timer.unref();
   }
 
-  /** Write the whole snapshot. Public so a shutdown can flush synchronously. */
-  async save(): Promise<void> {
-    if (this.writing) {
-      // A save is already in flight; whatever changed since will be picked up
-      // by the follow-up scheduled at the end of it.
-      this.onChange();
-      return;
-    }
-    this.writing = true;
-    this.dirty = false;
+  override status() {
+    return this.readFailed
+      ? "Не удалось открыть снимок. Запись отключена."
+      : this.writeFailed
+        ? "Не удаётся записать снимок. Повтор через 10 секунд."
+        : "Файловое хранилище";
+  }
 
+  async save(): Promise<void> {
+    if (this.readFailed) throw Error("Unreadable snapshot");
+    if (this.writing) await this.writing;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    if (!this.dirty) return;
+    this.dirty = false;
+    this.writing = this.persist();
+    try {
+      await this.writing;
+      this.writeFailed = false;
+    } catch (err) {
+      this.dirty = true;
+      this.writeFailed = true;
+      console.error("Snapshot write failed");
+      throw err;
+    } finally {
+      this.writing = undefined;
+    }
+  }
+
+  private async persist() {
     const snapshot: Snapshot = {
       version: 1,
+      truncated: this.truncated,
       points: Array.from(this.attractionPoints.values()),
       zones: Array.from(this.zones.values()),
       feedback: Array.from(this.feedback.values()),
@@ -118,16 +152,9 @@ export class FileStorage extends MemStorage {
     // Write beside the target and rename: a crash mid-write then leaves the
     // previous good snapshot in place instead of a truncated file.
     const tmp = `${this.file}.tmp`;
-    try {
-      await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
-      await fs.promises.writeFile(tmp, JSON.stringify(snapshot), "utf-8");
-      await fs.promises.rename(tmp, this.file);
-    } catch (err) {
-      console.error(`!!! could not save ${this.file} — data will be lost on restart:`, err);
-    } finally {
-      this.writing = false;
-      if (this.dirty) this.onChange();
-    }
+    await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
+    await fs.promises.writeFile(tmp, JSON.stringify(snapshot), { mode: 0o600, flush: true });
+    await fs.promises.rename(tmp, this.file);
   }
 }
 

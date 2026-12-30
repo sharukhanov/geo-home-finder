@@ -42,5 +42,7 @@ EXPOSE 8080
 # gets a folder inside the container instead, which the startup log names so
 # the difference is visible. Set DATABASE_URL and this is ignored.
 ENV DATA_DIR=/data
+RUN mkdir -p /data && chown node:node /data
+USER node
 
 CMD ["node", "dist/index.js"]

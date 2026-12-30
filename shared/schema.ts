@@ -1,6 +1,7 @@
 import { pgTable, text, serial, integer, real, timestamp } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
+import { outcomes } from "./metrics";
 
 export const attractionPoints = pgTable("attraction_points", {
   id: serial("id").primaryKey(),
@@ -42,10 +43,40 @@ export const feedback = pgTable("feedback", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
-// Product funnel. One row per step a visitor reaches, tied to the same
-// anonymous browser id as everything else — no accounts, no personal data.
-// `source` records where the visit came from (utm_source, or the referring
-// host) so traffic from a shared link can be told apart from direct visits.
+export const browserId = z
+  .string()
+  .min(1)
+  .max(64)
+  .refine((s) => s.trim() === s && s !== "default-user");
+export const feedbackContext = z
+  .object({
+    hasOptimal: z.boolean().optional(),
+    approximate: z.boolean().optional(),
+    districts: z.array(z.string().max(120)).max(20).optional(),
+    places: z
+      .array(
+        z
+          .object({
+            type: z.string().max(32).optional(),
+            transport: z.string().max(32).optional(),
+            limitMinutes: z.number().int().min(1).max(1440).optional(),
+            arrivalHour: z.number().int().min(0).max(23).optional(),
+          })
+          .strict(),
+      )
+      .max(20)
+      .optional(),
+  })
+  .strict();
+export const feedbackRequest = z
+  .object({
+    userId: browserId,
+    rating: z.enum(["like", "dislike"]),
+    context: feedbackContext.optional(),
+  })
+  .strict();
+
+// Analytics uses a pseudonymous ID independent from saved places.
 export const events = pgTable("events", {
   id: serial("id").primaryKey(),
   userId: text("user_id").notNull(),
@@ -56,19 +87,12 @@ export const events = pgTable("events", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
-// The funnel steps, in order. Kept as a closed list so the endpoint can't be
-// used as a free-form write channel, and so the summary page can rely on it.
-export const EVENT_NAMES = [
-  "open",
-  "place_added",
-  "zone_shown",
-  "address_checked",
-] as const;
+export const EVENT_NAMES = [...outcomes, "view", "click", "address_checked"] as const;
 
 export const insertEventSchema = createInsertSchema(events)
   .omit({ id: true, createdAt: true })
   .extend({
-    userId: z.string().min(1).max(64),
+    userId: browserId,
     name: z.enum(EVENT_NAMES),
     source: z.string().max(120).nullish(),
     props: z.string().max(500).nullish(),
@@ -94,7 +118,7 @@ export const TRANSPORT_MODES = ["public_transport", "driving", "walking"] as con
 export const insertAttractionPointSchema = createInsertSchema(attractionPoints)
   .omit({ id: true, createdAt: true })
   .extend({
-    userId: z.string().min(1).max(64),
+    userId: browserId,
     type: z.string().min(1).max(32),
     name: z.string().min(1).max(120),
     address: z.string().min(1).max(500),

@@ -3,7 +3,10 @@ import { registerRoutes } from "./routes";
 import { serveStatic, log } from "./static";
 import { ensureSchema } from "./db";
 
+import { flushStorage } from "./storage-instance";
+
 const app = express();
+app.disable("x-powered-by");
 // Railway terminates TLS in front of us, so the client IP arrives in
 // X-Forwarded-For. Without this every visitor looks like the proxy and would
 // share a single rate-limit bucket.
@@ -14,6 +17,23 @@ app.use(express.urlencoded({ extended: false }));
 // Baseline hardening. Cheap, and it closes the obvious browser-side attacks:
 // framing the site to trick a click, and browsers guessing content types.
 app.use((_req, res, next) => {
+  const dev = app.get("env") === "development";
+  res.setHeader(
+    "Content-Security-Policy",
+    [
+      "default-src 'self'",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "frame-ancestors 'none'",
+      "form-action 'self'",
+      "style-src 'self' 'unsafe-inline'",
+      "worker-src 'self' blob:",
+      "img-src 'self' https: data: blob:",
+      "font-src 'self' data:",
+      "connect-src 'self' https://*.openfreemap.org https://*.openstreetmap.org" + (dev ? " ws: wss:" : ""),
+      "script-src 'self'" + (dev ? " 'unsafe-inline'" : ""),
+    ].join("; "),
+  );
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -42,10 +62,7 @@ app.use((req, res, next) => {
       await ensureSchema();
       log("database schema ready");
     } catch (err) {
-      console.error(
-        "!!! DATABASE SCHEMA INIT FAILED — the app is running but every save will fail:",
-        err,
-      );
+      console.error("!!! DATABASE SCHEMA INIT FAILED — the app is running but every save will fail:", err);
     }
   } else if (process.env.DATA_DIR) {
     // No database, but the host gave us a folder that survives restarts, so the
@@ -58,7 +75,7 @@ app.use((req, res, next) => {
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     const status = err.status || err.statusCode || 500;
-    const message = err.message || "Internal Server Error";
+    const message = status >= 500 ? "Сервис временно недоступен" : "Проверьте данные запроса";
 
     // Log and respond. Re-throwing here used to escape the handler after the
     // response was already sent, which could take the process down — one bad
@@ -80,15 +97,38 @@ app.use((req, res, next) => {
     serveStatic(app);
   }
 
+  let stopping = false;
+  function shutdown() {
+    if (stopping) return;
+    stopping = true;
+    const timeout = setTimeout(() => server.closeAllConnections(), 6000);
+    timeout.unref();
+    server.close(async () => {
+      clearTimeout(timeout);
+      try {
+        await flushStorage();
+        process.exit(0);
+      } catch {
+        console.error("Storage flush failed");
+        process.exit(1);
+      }
+    });
+  }
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+
   // ALWAYS serve the app on the port specified in the environment variable PORT
   // Other ports are firewalled. Default to 5000 if not specified.
   // this serves both the API and the client.
   // It is the only port that is not firewalled.
-  const port = parseInt(process.env.PORT || '5000', 10);
-  server.listen({
-    port,
-    host: process.env.HOST ?? "0.0.0.0",
-  }, () => {
-    log(`serving on port ${port}`);
-  });
+  const port = parseInt(process.env.PORT || "5000", 10);
+  server.listen(
+    {
+      port,
+      host: process.env.HOST ?? "0.0.0.0",
+    },
+    () => {
+      log(`serving on port ${port}`);
+    },
+  );
 })();

@@ -1,3 +1,4 @@
+import { useAddressOptions } from "./use-address-options";
 import { useState, useEffect, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -24,6 +25,7 @@ import { track } from "@/lib/track";
 import { POINT_TYPES, getPointType, TRANSPORT_CHOICES } from "@/lib/point-types";
 
 const formSchema = insertAttractionPointSchema.extend({
+  address: z.string().trim().min(1, "Введите адрес или выберите точку на карте").max(500, "Сократите адрес до 500 символов"),
   type: z.enum(["work", "study", "fitness", "hobby", "family", "shopping", "other"]),
   travelTimeMinutes: z.number().min(10).max(60),
   arrivalHour: z.number().min(0).max(23),
@@ -58,7 +60,8 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
   const [travelTime, setTravelTime] = useState([getPointType(DEFAULT_TYPE).defaultMinutes]);
   const [address, setAddress] = useState("");
   const [suggestions, setSuggestions] = useState<GeocodeResult[]>([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
+  const submitting = useRef(false);
+  const [pending,setPending] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   // True once coordinates have been resolved (via suggestion or map click).
@@ -91,6 +94,7 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
   });
 
   const arrivalHour = form.watch("arrivalHour");
+  const menu = useAddressOptions(suggestions, item=>selectSuggestion(item));
 
   const createPointMutation = useMutation({
     mutationFn: async (data: FormData) => {
@@ -105,7 +109,7 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
       form.reset();
       setAddress("");
       setSuggestions([]);
-      setShowSuggestions(false);
+      menu.hide();
       setHasCoords(false);
       setShowAdvanced(false);
       setTravelTime([getPointType(DEFAULT_TYPE).defaultMinutes]);
@@ -116,10 +120,15 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
         description: "Зоны пересчитываются автоматически",
       });
     },
-    onError: () => {
+    onError: (error) => {
+      let description = "Не удалось добавить точку притяжения";
+      try {
+        const {message} = JSON.parse(error.message.replace(/^\d+:\s*/, ""));
+        if (typeof message === "string" && /[а-яё]/i.test(message)) description = message;
+      } catch { /* Network errors may not be JSON. */ }
       toast({
         title: "Ошибка",
-        description: "Не удалось добавить точку притяжения",
+        description,
         variant: "destructive",
       });
     },
@@ -127,8 +136,9 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
 
   // Keep the footer button's label in sync with the request.
   useEffect(() => {
-    onPendingChange?.(createPointMutation.isPending);
-  }, [createPointMutation.isPending]);
+    onPendingChange?.(pending);
+    return () => onPendingChange?.(false);
+  }, [pending, onPendingChange]);
 
   // Reverse-geocode the coordinates when a point is picked on the map.
   useEffect(() => {
@@ -147,8 +157,8 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
     const fallback = `${selectedPoint.lat.toFixed(4)}, ${selectedPoint.lng.toFixed(4)}`;
     skipSearchRef.current = true;
     setAddress(fallback);
-    form.setValue("address", fallback);
-    setShowSuggestions(false);
+    form.setValue("address", fallback, {shouldValidate:true});
+    menu.hide();
 
     let active = true;
     reverseGeocode({ lat: selectedPoint.lat, lng: selectedPoint.lng }).then((readable) => {
@@ -171,7 +181,7 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
     const query = address.trim();
     if (query.length < 3) {
       setSuggestions([]);
-      setShowSuggestions(false);
+      menu.hide();
       return;
     }
 
@@ -182,11 +192,11 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
         const results = await searchAddress(query);
         if (!active) return;
         setSuggestions(results);
-        setShowSuggestions(results.length > 0);
+
       } catch {
         if (!active) return;
         setSuggestions([]);
-        setShowSuggestions(false);
+        menu.hide();
       } finally {
         if (active) setIsSearching(false);
       }
@@ -211,8 +221,9 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
 
   const handleAddressChange = (value: string) => {
     setSuggestions([]);
+    menu.show();
     setAddress(value);
-    form.setValue("address", value);
+    form.setValue("address", value, {shouldValidate:true});
     setHasCoords(false); // typing invalidates previously resolved coordinates
   };
 
@@ -220,47 +231,36 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
     skipSearchRef.current = true;
     suppressReverseRef.current = true;
     setAddress(suggestion.displayName);
-    form.setValue("address", suggestion.displayName);
+    form.setValue("address", suggestion.displayName, {shouldValidate:true});
     form.setValue("latitude", suggestion.latitude);
     form.setValue("longitude", suggestion.longitude);
     setHasCoords(true);
-    setShowSuggestions(false);
+    menu.hide();
     setSuggestions([]);
     // Show the point on the map right away.
     onPointSelected(suggestion.latitude, suggestion.longitude);
   };
 
   const onSubmit = async (data: FormData) => {
-    if (!data.address.trim()) {
-      toast({
-        title: "Ошибка",
-        description: "Пожалуйста, введите адрес или выберите место на карте",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    // If the user typed an address but never picked a suggestion, resolve it now.
-    if (!hasCoords) {
-      const coords = await geocodeAddress(data.address);
-      if (!coords) {
-        toast({
-          title: "Адрес не найден",
-          description: "Не удалось определить координаты. Уточните адрес или выберите точку на карте.",
-          variant: "destructive",
-        });
-        return;
+    if (submitting.current) return;
+    submitting.current = true;
+    setPending(true);
+    try {
+      if (!hasCoords) {
+        const coords = await geocodeAddress(data.address).catch(() => null);
+        if (!coords) {
+          form.setError("address", {message:"Не удалось найти адрес. Уточните его или выберите точку на карте."});
+          return;
+        }
+        if (form.getValues("address").trim() !== data.address) return;
+        data.latitude = coords.lat;
+        data.longitude = coords.lng;
       }
-      data.latitude = coords.lat;
-      data.longitude = coords.lng;
+      await createPointMutation.mutateAsync(data).catch(() => undefined); // onError shows the reason
+    } finally {
+      submitting.current = false;
+      setPending(false);
     }
-
-    // Name is derived from the type (the emoji is added when rendering).
-    if (!data.name.trim()) {
-      data.name = getPointType(data.type).name;
-    }
-
-    createPointMutation.mutate(data);
   };
 
   return (
@@ -299,28 +299,30 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
           )}
         />
 
+        <FormField control={form.control} name="address" render={() => (
         <FormItem>
           <FormLabel>Адрес</FormLabel>
-          <div className="relative">
+          <div ref={menu.box} className="relative">
             <FormControl>
               <Input
                 placeholder="Введите адрес или выберите на карте"
+                disabled={pending}
                 value={address}
                 onChange={(e) => handleAddressChange(e.target.value)}
-                onFocus={() => suggestions.length > 0 && setShowSuggestions(true)}
+                {...menu.input}
                 autoComplete="off"
               />
             </FormControl>
             {isSearching && (
               <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-slate-400" />
             )}
-            {showSuggestions && suggestions.length > 0 && (
-              <ul className="absolute z-50 mt-1 w-full max-h-60 overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg">
+            {menu.visible && (
+              <ul id={menu.id} role="listbox" className="absolute z-50 mt-1 w-full max-h-60 overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg">
                 {suggestions.map((suggestion, index) => (
-                  <li key={`${suggestion.latitude},${suggestion.longitude},${index}`}>
+                  <li {...menu.option(index)} key={`${suggestion.latitude},${suggestion.longitude},${index}`}>
                     <button
                       type="button"
-                      onClick={() => selectSuggestion(suggestion)}
+                      tabIndex={-1} onClick={() => selectSuggestion(suggestion)}
                       className="block w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
                     >
                       {suggestion.displayName}
@@ -330,10 +332,11 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
               </ul>
             )}
           </div>
+          <FormMessage />
           {hasCoords && (
             <p className="text-xs text-emerald-600">✓ Координаты определены</p>
           )}
-        </FormItem>
+        </FormItem>)} />
 
         <FormField
           control={form.control}

@@ -1,5 +1,7 @@
-import type { Express } from "express";
+import { getPointType } from "@shared/point-types";
+import type { Express, RequestHandler } from "express";
 import { createServer, type Server } from "http";
+import { CapacityError } from "./storage";
 import { storage } from "./storage-instance";
 import { insertAttractionPointSchema } from "@shared/schema";
 import { searchAddress, reverseGeocode, findDistrictsInPolygon } from "./geocode";
@@ -7,9 +9,10 @@ import { computeOptimalArea } from "./isochrone";
 import { ProviderLimitError, routingProvider } from "./providers";
 import { travelTimeMinutes } from "./travel-time";
 import { renderFeedbackPage } from "./feedback-page";
-import { renderStatsPage } from "./stats-page";
+import { registerAdmin, adminHeaders, authorize } from "./admin";
+import {normalizeEvent} from "./analytics";
 import { renderDiagPage } from "./diag-page";
-import { insertEventSchema } from "@shared/schema";
+import { browserId, feedbackRequest, insertEventSchema } from "@shared/schema";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import type { Request } from "express";
 import { z } from "zod";
@@ -259,9 +262,19 @@ function livePilot() {
   return process.env.FATERA_LIVE_PILOT === "1" && process.env.NODE_ENV === "development";
 }
 
+const requireId: RequestHandler = (req,res,next) => {
+  const value = ["GET","HEAD","DELETE"].includes(req.method) ? req.query.userId : req.body?.userId;
+  if (!browserId.safeParse(value).success) return res.status(400).json({message:"Неверный идентификатор браузера"});
+  next();
+};
+const requireScenario: RequestHandler = (req,res,next) => {
+  if (req.body?.examplePoints !== undefined && req.body.userId === undefined && livePilot()) return next();
+  return requireId(req,res,next);
+};
+
 async function routingPoints(req: Request) {
   if (req.body.examplePoints === undefined) {
-    return storage.getAttractionPoints(req.body.userId || "default-user");
+    return storage.getAttractionPoints(req.body.userId);
   }
   if (!livePilot()) return [];
   const parsed = exampleSchema.safeParse(req.body.examplePoints);
@@ -269,10 +282,26 @@ async function routingPoints(req: Request) {
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  registerAdmin(app);
+  // A surge in analytics must not use the budget for map operations.
+  const eventWindow = 15 * 60 * 1000;
+  const eventIpLimit = rateLimit({ windowMs: eventWindow, limit: 6000, legacyHeaders: false });
+  const eventLimit = rateLimit({ windowMs: eventWindow, limit: 600, keyGenerator: clientKey, legacyHeaders: false });
+  app.post("/api/events", eventIpLimit, eventLimit, async (req, res) => {
+    const parsed = insertEventSchema.safeParse(req.body);
+    try {
+      const event = parsed.success && normalizeEvent(parsed.data);
+      if (event) await storage.createEvent(event);
+    } catch {
+      console.error("Failed to record event");
+    }
+    res.status(204).send();
+  });
+
   app.use("/api", perIpCeiling, generalLimiter);
   app.use("/api/zones/calculate", expensivePerIpCeiling, expensiveLimiter);
   app.use("/api/check-address", expensivePerIpCeiling, expensiveLimiter);
-  app.use("/api/feedback", feedbackLimiter);
+  app.use(["/api/attraction-points", "/api/reset"], requireId);
 
   app.get("/api/pilot/capabilities", (_req, res) => {
     res.json({ routing: routingProvider.isAvailable(), livePilot: livePilot() });
@@ -281,7 +310,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get attraction points for a user
   app.get("/api/attraction-points", async (req, res) => {
     try {
-      const userId = req.query.userId as string || "default-user";
+      const userId = req.query.userId as string;
       const points = await storage.getAttractionPoints(userId);
       res.json(points);
     } catch (error) {
@@ -304,6 +333,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const point = await storage.createAttractionPoint(validatedData);
       res.status(201).json(point);
     } catch (error) {
+      if(error instanceof CapacityError) return res.status(503).json({message:"Временно нет места для новых данных"});
       if (error instanceof z.ZodError) {
         res.status(400).json({ message: "Invalid data", errors: error.errors });
       } else {
@@ -335,6 +365,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return res.status(409).json({ message: "Точка уже изменена" });
       }
 
+      if (patch.type && !patch.name && existing.name === getPointType(existing.type).name) {
+        patch.name = getPointType(patch.type).name;
+      }
       const updated = await storage.updateAttractionPoint(id, patch);
       if (!updated) {
         return res.status(404).json({ message: "Attraction point not found" });
@@ -372,9 +405,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Reset everything for a user: remove all attraction points and zones
   app.post("/api/reset", async (req, res) => {
     try {
-      const userId = req.body.userId || "default-user";
-      await storage.deleteAttractionPointsForUser(userId);
+      const userId = req.body.userId;
       await storage.deleteZonesForUser(userId);
+      await storage.deleteAttractionPointsForUser(userId);
       res.status(204).send();
     } catch (error) {
       res.status(500).json({ message: "Failed to reset data" });
@@ -382,9 +415,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get zones for a user
-  app.get("/api/zones", async (req, res) => {
+  app.get("/api/zones", requireId, async (req, res) => {
     try {
-      const userId = req.query.userId as string || "default-user";
+      const userId = req.query.userId as string;
       const zones = await storage.getZones(userId);
       res.json(zones);
     } catch (error) {
@@ -398,9 +431,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // walking), intersected to find where all points are reachable in time.
   // Fallback: the approximate straight-line grid algorithm (also used when no
   // 2GIS key is configured or the service is unavailable).
-  app.post("/api/zones/calculate", async (req, res) => {
+  app.post("/api/zones/calculate", requireScenario, async (req, res) => {
     try {
-      const userId = req.body.userId || "default-user";
+      const userId = req.body.userId;
 
       const points = await routingPoints(req);
       const serviceDay = nextServiceDay();
@@ -467,6 +500,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json({ mode: "circle", zones: newZones, failedTransports });
     } catch (error) {
+      if(error instanceof CapacityError) return res.status(503).json({message:"Временно нет места для новых данных"});
       res.status(500).json({ message: "Failed to calculate zones" });
     }
   });
@@ -474,29 +508,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // --- Feedback (anonymous, tied to the browser id) ---
 
   // Record a thumbs up/down on the current result.
-  app.post("/api/feedback", async (req, res) => {
+  app.post("/api/feedback", feedbackLimiter, async (req, res) => {
     try {
-      const userId = req.body.userId || "default-user";
-      const rating = req.body.rating;
-      if (rating !== "like" && rating !== "dislike") {
-        return res.status(400).json({ message: "Invalid rating" });
-      }
-      const context =
-        req.body.context != null ? JSON.stringify(req.body.context).slice(0, 4000) : null;
-
+      const parsed = feedbackRequest.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({message:"Проверьте данные отзыва"});
+      const {userId, rating} = parsed.data;
+      const context = parsed.data.context ? JSON.stringify(parsed.data.context) : null;
       const saved = await storage.createFeedback({ userId, rating, context, comment: null });
       res.status(201).json({ id: saved.id });
     } catch (error) {
+      if(error instanceof CapacityError) return res.status(503).json({message:"Временно нет места для новых данных"});
       console.error("Failed to save feedback:", error);
       res.status(500).json({ message: "Failed to save feedback" });
     }
   });
 
   // Attach an optional written comment to an existing rating.
-  app.patch("/api/feedback/:id", async (req, res) => {
+  app.patch("/api/feedback/:id", feedbackLimiter, requireId, async (req, res) => {
     try {
       const id = parseInt(req.params.id);
-      const comment = String(req.body.comment ?? "").slice(0, 2000);
+      const comment = typeof req.body.comment === "string" ? req.body.comment.slice(0,2000) : "";
       if (Number.isNaN(id) || !comment.trim()) {
         return res.status(400).json({ message: "Invalid comment" });
       }
@@ -520,18 +551,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Read collected feedback. Only available when ADMIN_TOKEN is configured.
-  app.get("/api/feedback", async (req, res) => {
-    const adminToken = process.env.ADMIN_TOKEN;
-    if (!adminToken || req.query.token !== adminToken) {
-      return res.status(404).json({ message: "Not found" });
-    }
+  app.get("/api/feedback", adminHeaders, authorize(), async (req, res) => {
     try {
-      const limit = Math.min(parseInt(req.query.limit as string) || 100, 500);
+      const limit = Math.max(1,Math.min(parseInt(req.query.limit as string) || 100, 500));
       const entries = await storage.listFeedback(limit);
 
       // Readable page in the browser; raw JSON on request.
       if (req.query.format === "json") {
-        return res.json(entries);
+        return res.json(entries.map(({userId,...rest})=>rest));
       }
       res.type("html").send(renderFeedbackPage(entries));
     } catch (error) {
@@ -540,70 +567,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // --- Funnel (anonymous, tied to the browser id) ---
-
-  // Record one step of the funnel. Deliberately forgiving: a analytics write
-  // must never break the thing it is measuring, so a bad payload is dropped
-  // quietly rather than surfaced to the user.
-  app.post("/api/events", async (req, res) => {
-    const parsed = insertEventSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(204).send();
-    }
-    try {
-      await storage.createEvent(parsed.data);
-    } catch (error) {
-      console.error("Failed to record event:", error);
-    }
-    res.status(204).send();
-  });
-
-  // Funnel summary. Same protection as the feedback page.
-  app.get("/api/stats", async (req, res) => {
-    const adminToken = process.env.ADMIN_TOKEN;
-    if (!adminToken || req.query.token !== adminToken) {
-      return res.status(404).json({ message: "Not found" });
-    }
-    try {
-      const days = Math.min(Math.max(parseInt(req.query.days as string) || 30, 1), 365);
-      const report = await storage.funnel(days);
-      if (req.query.format === "json") {
-        return res.json(report);
-      }
-      res.type("html").send(renderStatsPage(report, adminToken));
-    } catch (error) {
-      console.error("Failed to build funnel:", error);
-      res.status(500).json({ message: "Failed to build funnel" });
-    }
-  });
-
-  // Wipe the funnel, so a launch starts from zero instead of counting our own
-  // testing. POST rather than GET: a link that erases data when something
-  // merely follows it is a trap waiting for a crawler or a prefetch.
-  app.post("/api/stats/reset", async (req, res) => {
-    const adminToken = process.env.ADMIN_TOKEN;
-    const supplied = (req.body?.token ?? req.query.token) as unknown;
-    if (!adminToken || supplied !== adminToken) {
-      return res.status(404).json({ message: "Not found" });
-    }
-    try {
-      const removed = await storage.clearEvents();
-      console.warn(`Funnel reset: ${removed} events deleted`);
-      res.json({ removed });
-    } catch (error) {
-      console.error("Failed to reset funnel:", error);
-      res.status(500).json({ message: "Failed to reset funnel" });
-    }
-  });
-
   // Why are the zones approximate? Asks the routing provider live and reports
   // what it said. Behind ADMIN_TOKEN: it makes real upstream calls, and the
   // answers say more about our configuration than we want public.
-  app.get("/api/diag", async (req, res) => {
-    const adminToken = process.env.ADMIN_TOKEN;
-    if (!adminToken || req.query.token !== adminToken) {
-      return res.status(404).json({ message: "Not found" });
-    }
+  app.get("/api/diag", adminHeaders, authorize(false), async (req, res) => {
     try {
       // Moscow centre by default: a city we know is covered, so a failure
       // there points at the key rather than at coverage.
@@ -634,7 +601,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Check a specific candidate address: real travel time to each place.
-  app.post("/api/check-address", async (req, res) => {
+  app.post("/api/check-address", requireScenario, async (req, res) => {
     try {
       const { lat, lng } = req.body;
       if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) {

@@ -34,7 +34,7 @@ const transportEmojis: Record<string, string> = {
 const typeNames: Record<string, string> = {
   'home': 'Дом',
   'work': 'Работа',
-  'study': 'Учеба',
+  'study': 'Учёба',
   'fitness': 'Фитнес',
   'hobby': 'Хобби',
   'family': 'Семья',
@@ -58,8 +58,7 @@ export function PointsList({ points }: PointsListProps) {
       queryClient.invalidateQueries({ queryKey: ["/api/attraction-points"] });
       queryClient.invalidateQueries({ queryKey: ["/api/zones"] });
       toast({
-        title: "Точка удалена",
-        description: "Точка притяжения успешно удалена",
+        title: "Место удалено",
       });
     },
     onError: () => {

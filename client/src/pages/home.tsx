@@ -198,7 +198,8 @@ export default function Home() {
         zones={result?.mode === "circle" ? result.zones : NO_ZONES}
         isochrones={result?.mode === "isochrone" && !optimalArea ? result.isochrones : NO_AREAS}
         optimalArea={optimalArea}
-        selectedPoint={selectedPoint ?? flat}
+        selectedPoint={selectedPoint}
+        flat={flat}
         onMapClick={handleMapClick}
         onDeletePoint={(id) => deletePointMutation.mutate(id)}
         className="absolute inset-0 z-0"
@@ -272,7 +273,8 @@ export default function Home() {
       )}
 
       {/* Result card — hidden while the mobile panel covers the screen */}
-      {result && !isPanelOpen && (
+      {result && (
+        <div className={isPanelOpen ? "hidden lg:contents" : "contents"}>
         <ResultCard
           hasOptimal={result.mode === "isochrone" ? !!optimalArea : result.zones.length > 0}
           districts={result.mode === "isochrone" ? result.districts : []}
@@ -281,6 +283,7 @@ export default function Home() {
           failedTransports={result.mode === "circle" ? result.failedTransports : []}
           onRetry={() => setAttempt((n) => n + 1)}
         />
+        </div>
       )}
       {isError && (
         <Button className="absolute top-20 right-4 z-40" onClick={() =>

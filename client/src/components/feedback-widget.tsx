@@ -17,6 +17,7 @@ export function FeedbackWidget({ context }: FeedbackWidgetProps) {
   const [feedbackId, setFeedbackId] = useState<number | null>(null);
   const [comment, setComment] = useState("");
   const [failed, setFailed] = useState(false);
+  const [isSending,setIsSending]=useState(false);
   const [sent, setSent] = useState(false);
 
   const rate = async (value: "like" | "dislike") => {
@@ -37,12 +38,13 @@ export function FeedbackWidget({ context }: FeedbackWidgetProps) {
   };
 
   const sendComment = async () => {
-    if (!feedbackId) return;
+    if (!feedbackId || isSending) return;
     setFailed(false);
     if (!comment.trim()) {
       setSent(true);
       return;
     }
+    setIsSending(true);
     try {
       await apiRequest("PATCH", `/api/feedback/${feedbackId}`, {
         comment,
@@ -51,7 +53,7 @@ export function FeedbackWidget({ context }: FeedbackWidgetProps) {
     } catch {
       setFailed(true);
       return;
-    }
+    } finally {setIsSending(false);}
     setSent(true);
   };
 
@@ -98,14 +100,15 @@ export function FeedbackWidget({ context }: FeedbackWidgetProps) {
               : "Жаль. Что пошло не так?"}
           </div>
           <Textarea
+            disabled={isSending}
             value={comment}
             onChange={(e) => setComment(e.target.value)}
             placeholder="Пара слов (необязательно)"
             rows={2}
             className="text-sm"
           />
-          <Button size="sm" className="w-full h-8" disabled={!feedbackId} onClick={sendComment}>
-            Отправить
+          <Button size="sm" className="w-full h-8" disabled={!feedbackId || isSending} onClick={sendComment}>
+            {isSending ? "Отправляем…" : "Отправить"}
           </Button>
         </div>
       )}

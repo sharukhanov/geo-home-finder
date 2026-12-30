@@ -21,13 +21,29 @@ export function log(message: string, source = "express") {
   console.log(`${formattedTime} [${source}] ${message}`);
 }
 
+export function imageOrigin(
+  host: string | undefined,
+  secure: boolean,
+  configured = process.env.PUBLIC_ORIGIN,
+) {
+  if (configured) {
+    try {
+      const url = new URL(configured);
+      if (["http:", "https:"].includes(url.protocol)) return url.origin;
+    } catch {
+      /* Keep the relative image for invalid configuration. */
+    }
+    return "";
+  }
+  if (!host || !/^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(host)) return "";
+  return (secure ? "https://" : "http://") + host;
+}
+
 export function serveStatic(app: Express) {
   const distPath = path.resolve(import.meta.dirname, "public");
 
   if (!fs.existsSync(distPath)) {
-    throw new Error(
-      `Could not find the build directory: ${distPath}, make sure to build the client first`,
-    );
+    throw new Error(`Could not find the build directory: ${distPath}, make sure to build the client first`);
   }
 
   app.use(express.static(distPath, { index: false }));
@@ -38,11 +54,8 @@ export function serveStatic(app: Express) {
   const template = fs.readFileSync(path.resolve(distPath, "index.html"), "utf-8");
 
   app.use("*", (req, res) => {
-    const proto = req.protocol === "https" ? "https" : "http";
-    const host = req.get("host");
-    const html = host
-      ? template.replaceAll('content="/og.png"', `content="${proto}://${host}/og.png"`)
-      : template;
+    const origin = imageOrigin(req.get("host"), req.secure);
+    const html = origin ? template.replaceAll('content="/og.png"', `content="${origin}/og.png"`) : template;
     res.type("html").send(html);
   });
 }

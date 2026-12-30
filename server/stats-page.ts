@@ -1,323 +1,120 @@
-// Human-readable funnel summary, served behind ADMIN_TOKEN.
-//
-// The question this page answers is "do people want this?", so it shows how
-// many visitors reached each step and how many fell away between them — the
-// drop-offs are the finding, not the totals.
+import type { Report } from "./analytics";
+import { actions } from "../shared/metrics";
 
-import type { FunnelReport, ProductMetrics } from "./storage";
-
-const STEP_LABELS: Record<string, { title: string; hint: string }> = {
-  open: { title: "Открыли сайт", hint: "дошли по ссылке и страница загрузилась" },
-  place_added: { title: "Добавили место", hint: "поняли, что делать, и сделали" },
-  zone_shown: { title: "Увидели зону", hint: "получили ответ, ради которого пришли" },
-  address_checked: {
-    title: "Проверили адрес",
-    hint: "стали примерять ответ на реальную квартиру",
-  },
-};
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-// A value going inside <script> needs more than JSON quoting: a literal
-// "</script>" in the string would close the tag and escape into markup.
-function toJsLiteral(value: string): string {
-  return JSON.stringify(value).replace(/</g, "\\u003c");
-}
-
-function pct(part: number, whole: number): string {
-  if (!whole) return "—";
-  return `${Math.round((part / whole) * 100)}%`;
-}
-
-function asPercent(value: number | null): string {
-  return value === null ? "—" : `${Math.round(value * 100)}%`;
-}
-
-function asDuration(seconds: number | null): string {
-  if (seconds === null) return "—";
-  if (seconds < 90) return `${seconds} сек`;
-  return `${Math.round(seconds / 60)} мин`;
-}
-
-// Standard product vocabulary for the names, so these travel to a deck or a
-// conversation with an investor unchanged, with the definition spelled out in
-// terms of our own events — a borrowed name with a different denominator is
-// worse than no name at all.
-function renderMetrics(m: ProductMetrics): string {
-  const cards: Array<{
-    name: string;
-    value: string;
-    what: string;
-    formula: string;
-    warn?: boolean;
-  }> = [
-    {
-      name: "Activation Rate",
-      value: asPercent(m.activationRate),
-      what: "Активация. Доля пришедших, кто добавил хотя бы одно место, то есть понял, что от него требуется.",
-      formula: "добавили место ÷ открыли сайт",
-    },
-    {
-      name: "Aha-Moment Rate",
-      value: asPercent(m.valueRate),
-      what: "Дошли до ценности. Доля пришедших, кто увидел зону — получил ответ, ради которого пришёл. Главная цифра сервиса.",
-      formula: "увидели зону ÷ открыли сайт",
-    },
-    {
-      name: "High-Intent Rate",
-      value: asPercent(m.deepInterestRate),
-      what: "Глубокий интерес. Доля пришедших, кто стал проверять конкретный адрес. Сильнейший сигнал спроса, доступный без денег.",
-      formula: "проверили адрес ÷ открыли сайт",
-    },
-    {
-      name: "Bounce Rate",
-      value: asPercent(m.bounceRate),
-      what: "Отказы. Открыли и не сделали ничего. Высокое значение — проблема первого экрана, а не идеи.",
-      formula: "ни одного действия после открытия ÷ открыли сайт",
-      warn: m.bounceRate !== null && m.bounceRate > 0.6,
-    },
-    {
-      name: "Return Rate",
-      value: asPercent(m.returnRate),
-      what: "Возвраты. Заходили в разные календарные дни. Для инструмента разового пользования даже небольшая цифра — сильный результат.",
-      formula: "были активны более чем в один день ÷ все посетители",
-    },
-    {
-      name: "Time to Value",
-      value: asDuration(m.medianSecondsToValue),
-      what: "Время до ценности. Сколько проходит от открытия до первой зоны. Берётся медиана, а не среднее: один зависший посетитель не должен портить картину.",
-      formula: "медиана(первая зона − открытие сайта)",
-    },
-    {
-      name: "Depth of Use",
-      value: m.avgPlacesPerActivated === null ? "—" : String(m.avgPlacesPerActivated),
-      what: "Глубина использования. Сколько мест добавляет тот, кто начал. Меньше двух — сервисом пользуются не по назначению: вся идея в пересечении нескольких точек.",
-      formula: "всего мест ÷ посетители, добавившие хотя бы одно",
-    },
-    {
-      name: "Fallback Rate",
-      value: asPercent(m.approximateShare),
-      what: "Приблизительные расчёты. Доля зон, посчитанных без 2ГИС. Высокое значение означает не плохой продукт, а отсутствие данных о продукте: люди видели не тот результат, который вы обещаете.",
-      formula: "расчёты без 2ГИС ÷ все расчёты",
-      warn: m.approximateShare !== null && m.approximateShare > 0.2,
-    },
-  ];
-
-  const tiles = cards
-    .map(
-      (c) => `
-      <div class="metric${c.warn ? " warn" : ""}">
-        <div class="mlabel">${escapeHtml(c.name)}</div>
-        <div class="mvalue">${escapeHtml(c.value)}</div>
-        <div class="hint">${escapeHtml(c.what)}</div>
-        <div class="formula">${escapeHtml(c.formula)}</div>
-      </div>`,
-    )
-    .join("");
-
-  const f = m.feedback;
-  const rating = `
-    <div class="metric wide">
-      <div class="mlabel">Satisfaction Score</div>
-      <div class="mvalue">${
-        f.total === 0
-          ? '<span class="sub">пока никто не оценивал</span>'
-          : `${asPercent(f.likeShare)} <span class="sub">довольны</span>`
-      }</div>
-      <div class="hint">
-        ${
-          f.total === 0
-            ? "Удовлетворённость. Кнопки «нравится / не нравится» появляются после расчёта зоны."
-            : `Удовлетворённость. ${f.likes} 👍 и ${f.dislikes} 👎 из ${f.total} оценок.
-               Feedback Response Rate — ${asPercent(f.responseRate)}: столько из увидевших зону вообще оценили результат.
-               ${f.total < 10 ? "<b>Оценок пока слишком мало, чтобы делать выводы.</b>" : ""}`
-        }
-      </div>
-      <div class="formula">👍 ÷ (👍 + 👎) · охват: все оценки ÷ увидели зону</div>
-    </div>`;
-
-  return `<div class="metrics">${tiles}${rating}</div>`;
-}
-
-const PERIODS: Array<{ days: number; label: string }> = [
-  { days: 1, label: "24 часа" },
-  { days: 7, label: "7 дней" },
-  { days: 30, label: "30 дней" },
-  { days: 90, label: "90 дней" },
-];
-
-export function renderStatsPage(report: FunnelReport, token: string): string {
-  const top = report.steps[0]?.visitors ?? 0;
-  const q = encodeURIComponent(token);
-
-  const periods = PERIODS.map(
-    ({ days, label }) =>
-      `<a class="period${days === report.sinceDays ? " on" : ""}" href="/api/stats?token=${q}&days=${days}">${label}</a>`,
-  ).join("");
-
-  const rows = report.steps
-    .map((step, i) => {
-      const label = STEP_LABELS[step.name] ?? { title: step.name, hint: "" };
-      const previous = i === 0 ? step.visitors : report.steps[i - 1].visitors;
-      const lost = previous - step.visitors;
-      const width = top ? Math.max((step.visitors / top) * 100, 1.5) : 0;
-
-      const dropped =
-        i === 0 || lost <= 0
-          ? ""
-          : `<div class="drop">↓ потеряли ${lost} — ${pct(lost, previous)} тех, кто был на предыдущем шаге</div>`;
-
-      return `
-        ${dropped}
-        <div class="step">
-          <div class="bar" style="width:${width.toFixed(1)}%"></div>
-          <div class="row">
-            <div>
-              <div class="title">${escapeHtml(label.title)}</div>
-              <div class="hint">${escapeHtml(label.hint)}</div>
-            </div>
-            <div class="nums">
-              <div class="big">${step.visitors}</div>
-              <div class="hint">${pct(step.visitors, top)} от пришедших · ${step.events} действий</div>
-            </div>
-          </div>
-        </div>`;
-    })
-    .join("");
-
-  const sources = report.sources.length
-    ? report.sources
-        .map(
-          (s) =>
-            `<tr><td>${escapeHtml(s.source)}</td><td class="num">${s.visitors}</td></tr>`,
-        )
-        .join("")
-    : `<tr><td colspan="2" class="hint">Пока никто не заходил.</td></tr>`;
-
-  return `<!doctype html>
-<html lang="ru"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>Fatera — воронка</title>
+const header = `<!doctype html><html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fatera — Аналитика</title>
 <style>
-  :root { color-scheme: light dark; }
-  body { font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-    max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; line-height: 1.5;
-    background: #f7f8fa; color: #0f172a; }
-  h1 { font-size: 24px; margin: 0 0 4px; }
-  h2 { font-size: 17px; margin: 36px 0 10px; }
-  .hint { color: #64748b; font-size: 13px; }
-  .step { position: relative; background: #fff; border: 1px solid #e2e8f0;
-    border-radius: 14px; padding: 14px 16px; margin: 0; overflow: hidden; }
-  .bar { position: absolute; inset: 0 auto 0 0; background: #e8f0ff; }
-  .row { position: relative; display: flex; justify-content: space-between;
-    align-items: center; gap: 16px; }
-  .title { font-weight: 600; }
-  .nums { text-align: right; white-space: nowrap; }
-  .big { font-size: 22px; font-weight: 700; }
-  .drop { color: #b45309; font-size: 13px; padding: 8px 16px; }
-  table { width: 100%; border-collapse: collapse; background: #fff;
-    border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; }
-  td { padding: 10px 14px; border-top: 1px solid #f1f5f9; }
-  tr:first-child td { border-top: 0; }
-  .num { text-align: right; font-weight: 600; width: 90px; }
-  footer { margin-top: 36px; font-size: 13px; color: #64748b;
-    border-top: 1px solid #e2e8f0; padding-top: 20px; }
-  .metrics { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
-  .metric { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 14px 16px; }
-  .metric.warn { border-color: #fcd34d; background: #fffbeb; }
-  .metric.wide { grid-column: 1 / -1; }
-  .mlabel { font-size: 13px; color: #64748b; }
-  .mvalue { font-size: 26px; font-weight: 700; margin: 2px 0 4px; }
-  .mlabel { letter-spacing: .2px; }
-  .formula { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #e2e8f0;
-    font-size: 12px; color: #94a3b8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .note { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px;
-    padding: 14px 16px; font-size: 13px; color: #64748b; margin-top: 20px; }
-  .sub { font-size: 14px; font-weight: 500; color: #64748b; }
-  .periods { display: flex; gap: 8px; margin: 16px 0 0; flex-wrap: wrap; }
-  .period { font-size: 14px; text-decoration: none; color: #334155;
-    background: #fff; border: 1px solid #e2e8f0; border-radius: 999px;
-    padding: 7px 16px; }
-  .period.on { background: #0a66ff; border-color: #0a66ff; color: #fff; font-weight: 600; }
-  #reset { font: inherit; font-weight: 600; color: #b91c1c; background: #fff;
-    border: 1px solid #fecaca; border-radius: 10px; padding: 9px 16px; cursor: pointer; }
-  #reset:hover { background: #fef2f2; }
-  #reset:disabled { opacity: .6; cursor: default; }
-  @media (prefers-color-scheme: dark) {
-    body { background: #0b1220; color: #e2e8f0; }
-    .metric, .note { background: #131c2e; border-color: #1e293b; }
-    .formula { border-color: #1e293b; }
-    .metric.warn { background: #2a2413; border-color: #6b5a1e; }
-    .step, table, .period { background: #131c2e; border-color: #1e293b; color: #cbd5e1; }
-    .period.on { background: #0a66ff; border-color: #0a66ff; color: #fff; }
-    footer { border-color: #1e293b; }
-    #reset { background: #1f1416; border-color: #4c1d1d; color: #fca5a5; }
-    .bar { background: #17305c; }
-    td { border-color: #1e293b; }
+*{box-sizing:border-box}body{margin:0;color:#ebf3fb;background:#091621;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums;color-scheme:dark}
+main{width:min(1080px,94%);margin:0 auto 56px}
+header,nav,.line,.scale{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{height:74px;border-bottom:1px solid #284353}header b{font-size:24px;letter-spacing:-1px;margin-right:auto}
+b i{color:#65e8c3;font-style:normal}a,button{font:inherit;color:#7ce6c6;background:none;text-decoration:none;border:0;padding:7px;cursor:pointer}
+a:hover,button:hover{text-decoration:underline}h1{font-size:clamp(26px,4vw,36px);margin:28px 0 14px;letter-spacing:-.03em}
+h2{font-size:19px;margin:0 0 12px}p,small,th,.scale{color:#a7becd;font-weight:400;font-size:13px}
+nav{justify-content:space-between}nav div{display:flex;background:#122737;padding:3px;border-radius:11px}
+nav a{font-size:14px;color:#c3d6e0;padding:7px 12px}nav a[aria-current]{background:#285263;color:white;border-radius:8px}
+.grid{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;margin-top:16px}
+section,.login{background:#102332;border:1px solid #1e394a;border-radius:18px;padding:22px;min-width:0}
+.wide{grid-column:1/-1}.numbers{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.numbers b{display:block;font-size:clamp(24px,3vw,34px);line-height:1.25}
+.numbers span{font-size:13px;color:#abc4d3}.line{justify-content:space-between;margin-top:14px;font-size:14px;gap:4px}
+.track{background:#213d50;border-radius:3px;height:7px;overflow:hidden;margin-top:6px}
+.track div,.chart i{background:#65e8c3;height:100%}.chart{display:flex;align-items:flex-end;gap:3px;height:100px;border-bottom:1px solid #345365;margin-top:18px}
+.chart i{flex:1;max-width:60px;border-radius:3px 3px 0 0}.chart i:hover{background:#a5d6ff}.scale{justify-content:space-between;margin-top:6px}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:9px 4px;text-align:right}td:first-child,th:first-child{text-align:left}td{border-top:1px solid #294353}td:last-child{color:#89edd0;font-weight:600}
+details{margin-top:16px}summary{cursor:pointer;color:#a7dcef}p:last-child{margin-bottom:0}
+.warn{color:#ffcb83}.login{margin:14vh auto;width:min(410px,94%);padding:30px}
+.login input,.login button{font:inherit;width:100%;display:block;border-radius:10px;padding:12px;margin:9px 0 18px}
+.login input{border:1px solid #446273;background:#091621}.login button{background:#65e8c3;color:#0b2231;font-weight:700}
+@media(max-width:730px){.grid{grid-template-columns:1fr;gap:12px}.numbers{grid-template-columns:1fr 1fr}section{padding:15px}table,th{font-size:12px}td,th{padding:8px 2px}nav a{padding:7px}header{font-size:13px}.line{font-size:13px}}
+</style></head><body>`;
+const escape = (s: string) =>
+  s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+function percent(n: number, d: number) {
+  return d ? ((n / d) * 100).toLocaleString("ru-RU", { maximumFractionDigits: 1 }) + "%" : "—";
+}
+export function renderLogin(error: boolean) {
+  return (
+    header +
+    `<main class="login"><b>Fatera <i>Аналитика</i></b><h1>Вход</h1>
+ <form method="post" action="/admin/login">
+ <label>Ключ администратора<input type="password" name="token" autocomplete="current-password" maxlength="512" required></label>
+ ${error ? '<p role="alert" class="warn">Ключ не подошёл. Проверьте его и повторите вход.</p>' : ""}
+ <button>Войти</button></form><small>Сеанс действует 30 минут.</small></main></body></html>`
+  );
+}
+
+export function renderStatsPage(r: Report, stale: boolean, status: string) {
+  const url = (days: number, threads: boolean) =>
+    "/admin?days=" + days + (threads ? "&amp;source=threads" : "");
+  const tab = (label: string, days: number, threads: boolean) =>
+    `<a ${r.days === days && r.threads === threads ? 'aria-current="page"' : ""} href="${url(days, threads)}">${label}</a>`;
+  const peak = Math.max(1, ...r.series.map((s) => s.visitors));
+  const dates = r.series.map((s) => s.date.slice(5).split("-").reverse().join("."));
+  function clicks(demo: boolean) {
+    const rows = r.targets.filter((v) => v.demo === demo);
+    if (!rows.length) return "<p>За этот период показов кнопок пока нет.</p>";
+    return `<table><thead><tr><th>Кнопка</th><th>Видели</th><th>Нажали</th><th>Кликов</th><th>Доля</th></tr></thead><tbody>${rows
+      .map(
+        (v) =>
+          `<tr><td>${escape(actions[v.target])}</td><td>${v.views}</td><td>${v.clicked}</td><td>${v.hits}</td><td>${percent(v.clicked, v.views)}</td></tr>`,
+      )
+      .join("")}</tbody></table>`;
   }
-</style></head><body>
-  <h1>Воронка</h1>
-  <div class="hint">Считаются люди, а не клики: один человек, добавивший четыре места, — это один человек на шаге «добавили место».</div>
-
-  <div class="periods">${periods}</div>
-
-  <h2>Путь посетителя</h2>
-  ${rows}
-
-  <h2>Продуктовые метрики</h2>
-  ${renderMetrics(report.metrics)}
-
-  <div class="note">
-    <b>Чего здесь нет и почему.</b>
-    <b>NPS</b> требует отдельного вопроса «насколько вероятно, что порекомендуете» со шкалой 0–10;
-    из двух кнопок «нравится / не нравится» его не восстановить, а назвать долю лайков словом NPS —
-    значит получить цифру, которую нельзя сравнивать с чужими. <b>CTR</b> — это клики ÷ показы,
-    а показы знает только соцсеть: возьмите охват поста и поделите на него число из строки
-    нужного источника ниже.
-  </div>
-
-  <h2>Откуда приходят</h2>
-  <table>${sources}</table>
-
-  <footer>
-    <button id="reset" type="button">Обнулить счётчик</button>
-    <div class="hint" style="margin-top:8px">
-      Удалит всю историю шагов, чтобы запуск считался с нуля и не включал ваши
-      собственные заходы. Места, зоны и отзывы не трогает. Отменить нельзя.
-    </div>
-    <div class="hint" style="margin-top:16px">Сырые данные — <code>&amp;format=json</code>.</div>
-  </footer>
-
-  <script>
-    const token = ${toJsLiteral(token)};
-    document.getElementById("reset").addEventListener("click", async (e) => {
-      const button = e.currentTarget;
-      if (!confirm("Удалить всю историю шагов? Это нельзя отменить.")) return;
-      button.disabled = true;
-      button.textContent = "Обнуляем…";
-      try {
-        const res = await fetch("/api/stats/reset", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ token }),
-        });
-        if (!res.ok) throw new Error(String(res.status));
-        const { removed } = await res.json();
-        alert("Удалено записей: " + removed);
-        location.reload();
-      } catch (err) {
-        button.disabled = false;
-        button.textContent = "Обнулить счётчик";
-        alert("Не удалось обнулить: " + err.message);
-      }
-    });
-  </script>
-</body></html>`;
+  return (
+    header +
+    `<main>
+ <header><b>Fatera <i>Аналитика</i></b><a href="/api/feedback">Отзывы</a><form method="post" action="/admin/logout"><button>Выйти</button></form></header>
+ <h1>Обзор пилота</h1>
+ <nav><div>${[1, 7, 30, 90].map((d) => tab(d === 1 ? "Сегодня" : d + " дней", d, r.threads)).join("")}</div><div>${tab("Все источники", r.days, false)}${tab("Threads", r.days, true)}</div></nav>
+ <p class="${stale || status.includes(".") ? "warn" : ""}">${stale ? "Сбой обновления. Показана сохранённая сводка. " : ""}Данные на ${new Date(r.asOf).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })} МСК. ${escape(status)}. <a href="${url(r.days, r.threads)}">Обновить</a></p>
+ ${r.truncated ? '<p class="warn">Часть истории за пределами лимита. Дата первого входа и возвраты могут быть неточными.</p>' : ""}
+ ${!r.visitors ? "<p>Пока нет открытий пилота с новой аналитикой за этот период. Старые тесты и классическая версия учитываются отдельно.</p>" : ""}
+ <div class="grid">
+ <section class="wide">
+ <div class="numbers">
+ <div><span>Посетители</span><b>${r.visitors}</b><small>Новых — ${r.newVisitors}</small></div>
+ <div><span>Открытия</span><b>${r.opens}</b><small>Включая перезагрузки</small></div>
+ <div><span>Возвращались</span><b>${percent(r.returning, r.visitors)}</b><small>${r.returning} из ${r.visitors} в разные дни</small></div>
+ <div><span>Дошли до своей зоны</span><b>${percent(r.funnel[2], r.visitors)}</b><small>${r.funnel[2]} после добавления точки</small></div>
+ </div>
+ ${
+   r.visitors && r.days > 1
+     ? `<div class="chart" role="img" aria-label="Посетители по дням">${r.series.map((s, i) => `<i title="${dates[i]} — ${s.visitors}" style="height:${(s.visitors / peak) * 100}%"></i>`).join("")}</div>
+ <div class="scale"><span>${dates[0]}</span><span>Посетители по дням, максимум ${peak}</span><span>${dates.at(-1)}</span></div>`
+     : ""
+ }
+ </section>
+ <section><h2>Путь до результата</h2>
+ ${["Открыли Fatera", "Добавили свою точку", "Получили зону", "Открыли инфраструктуру"]
+   .map((label, i) => {
+     const n = r.funnel[i];
+     return `<div class="line"><span>${label}</span><b>${n}  ${percent(n, r.visitors)}</b></div><div class="track"><div style="width:${(n / (r.visitors || 1)) * 100}%"></div></div>`;
+   })
+   .join("")}
+ <p>Шаги по порядку за период. Доли от всех посетителей. Пример и пустой результат в воронку не входят.</p></section>
+ <section><h2>Удержание новых посетителей</h2>
+ <table><tr><th>День</th><th>Вернулись</th><th>В группе</th><th>Доля</th></tr>${r.retention.map((v) => `<tr><td>D${v.offset}</td><td>${v.returned}</td><td>${v.eligible}</td><td>${percent(v.returned, v.eligible)}</td></tr>`).join("")}</table>
+ <p>Повторное открытие ровно на указанный день после первого визита. В группе только те, у кого этот день уже закончился. Для D30 выберите 90 дней.</p></section>
+ <section class="wide"><h2>Клики по кнопкам</h2>${clicks(false)}
+ <p>Доля посетителей, нажавших кнопку, среди тех, кто её видел. Столбец «Кликов» включает повторные нажатия.</p>
+ <details><summary>Действия в примере</summary>${clicks(true)}</details></section>
+ <section><h2>Источники первого визита</h2>
+ ${r.sources.length ? `<table><tr><th>Источник</th><th>Пришли</th><th>Добавили точку</th></tr>${r.sources.map((s) => `<tr><td>${escape(s.source)}</td><td>${s.visitors}</td><td>${s.activated}</td></tr>`).join("")}</table>` : "<p>Пока нет визитов.</p>"}
+ <p>Для ссылки в Threads добавьте <code>?utm_source=threads</code>. Показы публикации доступны в самой соцсети.</p></section>
+ <section><h2>Выбор места и расчёты</h2>
+ ${[
+   ["Выбрали на карте, посетителей", r.mapUsers],
+   ["Выбрали из поиска, посетителей", r.searchUsers],
+   ["Расчёты с зоной", r.success],
+   ["Без пересечения", r.empty],
+   ["Ошибки расчёта", r.failed],
+   ["Расчёты в примере", r.demoResults],
+ ]
+   .map(([l, n]) => `<div class="line"><span>${l}</span><b>${n}</b></div>`)
+   .join("")}</section>
+ </div><p>Посетитель — один браузер. Очистка данных браузера меняет идентификатор. Периоды считаются по Москве, включая сегодня. <a href="${url(r.days, r.threads)}&amp;format=json">Открыть сводку JSON</a></p>
+ </main></body></html>`
+  );
 }

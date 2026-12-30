@@ -116,11 +116,12 @@ interface MapContainerProps {
   optimalArea?: MultiPolygon | null;
   onMapClick: (lat: number, lng: number) => void;
   onDeletePoint?: (id: number) => void;
+  flat?: {lat:number,lng:number} | null;
   selectedPoint?: {lat: number, lng: number} | null;
   className?: string;
 }
 
-export function MapContainer({ attractionPoints, zones, isochrones = [], optimalArea = null, onMapClick, onDeletePoint, selectedPoint, className }: MapContainerProps) {
+export function MapContainer({ attractionPoints, zones, isochrones = [], optimalArea = null, onMapClick, onDeletePoint, selectedPoint, flat, className }: MapContainerProps) {
   // Kept in a ref so marker rebuilding doesn't depend on callback identity.
   const onDeletePointRef = useRef(onDeletePoint);
   onDeletePointRef.current = onDeletePoint;
@@ -195,13 +196,6 @@ export function MapContainer({ attractionPoints, zones, isochrones = [], optimal
     const handleMapClick = (e: L.LeafletMouseEvent) => {
       onMapClick(e.latlng.lat, e.latlng.lng);
       
-      // Simple zoom without excessive animations
-      const currentZoom = mapRef.current?.getZoom() || 11;
-      const targetZoom = Math.max(currentZoom, 15);
-      
-      if (mapRef.current && currentZoom < 15) {
-        mapRef.current.setView([e.latlng.lat, e.latlng.lng], targetZoom);
-      }
     };
 
     mapRef.current.on('click', handleMapClick);
@@ -403,7 +397,7 @@ export function MapContainer({ attractionPoints, zones, isochrones = [], optimal
           // Use flyTo for smooth animation
           try {
             mapRef.current.flyTo([selectedPoint.lat, selectedPoint.lng], targetZoom, {
-              duration: 2.0, // Плавная анимация 2 секунды
+              duration: 0.6,
               easeLinearity: 0.1
             });
           } catch (error) {
@@ -456,6 +450,20 @@ export function MapContainer({ attractionPoints, zones, isochrones = [], optimal
       return () => clearTimeout(timer);
     }
   }, [selectedPoint]);
+
+  useEffect(()=>{
+    const map = mapRef.current;
+    if (!map || !flat) return;
+    const icon=L.divIcon({
+      className:"checked-address",
+      iconSize:[32,32],
+      html:'<svg width="32" height="32" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#4338ca" stroke="white" stroke-width="2"/><path d="M7 16 16 8 25 16 M10 14V23H22V14 M15 23V18H17V23" fill="none" stroke="white" stroke-width="2"/></svg>'
+    });
+    const pos = L.latLng(flat.lat,flat.lng);
+    const marker = L.marker(pos,{icon,title:"Проверяемый адрес",zIndexOffset:950}).addTo(map).bindPopup("Проверяемый адрес");
+    map.flyTo(pos, Math.max(map.getZoom(),15), {duration:0.6});
+    return ()=>{marker.remove();};
+  },[flat]);
 
   // Handle window resize
   useEffect(() => {

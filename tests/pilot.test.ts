@@ -21,6 +21,7 @@ const point = {
   latitude: 55.75, longitude: 37.6, travelTimeMinutes: 40,
   transport: "driving", arrivalHour: 9,
 };
+let districtPolygon = "";
 const calls: any[] = [];
 const routes: any[] = [];
 let throttle = 0;
@@ -37,6 +38,7 @@ before(async () => {
   globalThis.fetch = async (input, init) => {
     const target = new URL(String(input));
     if (target.host === "catalog.api.2gis.com") {
+      districtPolygon = target.searchParams.get("polygon") ?? "";
       return Response.json({ result: { items: [{ name: "Тест", point: {lat: 55, lon: 37} }] } });
     }
     const body = JSON.parse(String(init?.body));
@@ -284,4 +286,115 @@ test("429 даёт неизвестное время, а локальный пи
   assert.equal(routes.length-first,3);
   assert.deepEqual(routes[first],routes[first+2]);
   await reset();
+});
+
+test("Обязательный идентификатор браузера и сброс с зависимыми зонами",async()=>{
+  for(const path of ["attraction-points","zones"])await request(path,"GET",undefined,400);
+  for(const path of ["reset","zones/calculate","check-address"]){
+    for(const userId of [undefined,{},["x"]," ","x".repeat(65)])await request(path,"POST",{userId},400);
+  }
+  const {storage}=await import("../server/storage-instance");
+  const a=await add({name:"Работа"});
+  const edited=await request("attraction-points/"+a.id,"PATCH",{userId,type:"study"});
+  assert.equal(edited.name,"Учёба");
+  const custom=await request("attraction-points/"+a.id,"PATCH",{userId,type:"hobby",name:"Танцы"});
+  assert.equal(custom.name,"Танцы");
+  await storage.createZone({userId,pointId:a.id,centerLatitude:55,centerLongitude:37,radiusMeters:5,zoneType:"ideal"});
+  await reset();
+  assert.deepEqual(await storage.getZones(userId),[]);
+  assert.deepEqual(await storage.getAttractionPoints(userId),[]);
+});
+
+test("Отзывы принимают только ожидаемые поля и безопасно отображают старые записи",async t=>{
+  const token="test-admin-".repeat(4);
+  process.env.ADMIN_TOKEN=token;
+  t.after(()=>{delete process.env.ADMIN_TOKEN});
+  const sample={userId,rating:"like"};
+  for(const invalid of [{userId:1},{userId:{}},{context:{places:{}}},{context:{districts:[false]}},
+    {context:{places:[{type:{}}]}},{context:{places:[{limitMinutes:"<i>"}]}},{context:{places:[{arrivalHour:"<i>"}]}}]){
+    await request("feedback","POST",{...sample,...invalid},400);
+  }
+  const {id}=await request("feedback","POST",{...sample,context:{places:[{type:"<em>",limitMinutes:20,arrivalHour:9}],districts:["<test>"]}},201);
+  await request("feedback/"+id,"PATCH",{userId,comment:"<hello> & текст"},204);
+  const {renderFeedbackPage}=await import("../server/feedback-page");
+  const old=renderFeedbackPage([{id,createdAt:new Date(),rating:"like",userId:7 as any,comment:null,
+    context:JSON.stringify({places:[{limitMinutes:"<i>",arrivalHour:"<b>bad"}]})}]);
+  assert.ok(!old.includes("<i>")&&!old.includes("<b>bad"));
+  const res=await nativeFetch(url+"/api/feedback",{headers:{Authorization:"Bearer "+token}});
+  const html=await res.text();
+  assert.equal(res.status,200);
+  for(const word of ["&lt;em&gt;","&lt;test&gt;","&lt;hello&gt; &amp; текст","20 мин","09:00"])assert.ok(html.includes(word),word);
+  assert.ok(!html.includes(token));
+  assert.equal((await nativeFetch(url+"/api/feedback?token="+token)).status,404);
+});
+
+test("Закрытая статистика, выход, запрет сброса и резервная сводка при сбое",async t=>{
+  const token="fixture-login-test-".repeat(2);
+  process.env.ADMIN_TOKEN=token;
+  t.after(()=>{delete process.env.ADMIN_TOKEN;});
+  const login=(candidate:string,origin=url)=>nativeFetch(url+"/admin/login",{method:"POST",redirect:"manual",
+    headers:{"content-type":"application/json",Origin:origin},body:JSON.stringify({token:candidate})});
+  assert.equal((await login(token,"https://other.invalid")).status,403);
+  assert.equal((await login("incorrect")).status,401);
+  assert.equal((await nativeFetch(url+"/api/stats?token="+token)).status,404);
+  assert.equal((await nativeFetch(url+"/api/stats/reset",{method:"POST"})).status,404);
+  const res=await login(token);
+  assert.equal(res.status,303);
+  const header=res.headers.get("set-cookie")!;
+  assert.match(header,/HttpOnly/);
+  assert.match(header,/SameSite=Strict/);
+  const cookie=header.split(";")[0];
+  const get=(path:string)=>nativeFetch(url+path,{headers:{cookie}});
+  const page=await get("/admin");
+  assert.match(page.headers.get("cache-control")!,/no-store/);
+  assert.match(page.headers.get("content-security-policy")!,/default-src 'none'/);
+  const html=await page.text();
+  assert.ok(html.includes("Обзор пилота")&&!html.includes(token)&&!html.includes("?token="));
+  const {storage}=await import("../server/storage-instance");
+  const real=Date.now();
+  t.mock.method(Date,"now",()=>real+20000);
+  t.mock.method(storage,"report",async()=>{throw Error("unavailable")});
+  assert.equal((await (await get("/api/stats?format=json")).json()).stale,true);
+  assert.equal((await get("/api/stats?days=90")).status,503);
+  assert.equal((await get("/api/diag")).status,404);
+  await nativeFetch(url+"/admin/logout",{method:"POST",headers:{cookie},redirect:"manual"});
+  assert.equal((await get("/api/stats")).status,404);
+});
+
+test("Запись без ожидания таймера, повторное открытие и защита повреждённого файла",async t=>{
+  const {FileStorage}=await import("../server/file-storage");
+  const fs=await import("node:fs/promises");
+  const dir=await fs.mkdtemp((await import("node:os")).tmpdir()+"/fatera-save-");
+  t.after(()=>fs.rm(dir,{force:true,recursive:true}));
+  const file=dir+"/state.json";
+  const store=new FileStorage(file);
+  await store.createAttractionPoint(point);
+  const pending=store.save();
+  await store.createFeedback({userId,rating:"like"});
+  await Promise.all([pending,store.save()]);
+  const copy=new FileStorage(file);
+  assert.equal((await copy.getAttractionPoints(userId)).length,1);
+  assert.equal((await copy.listFeedback(10)).length,1);
+  await fs.writeFile(file,"invalid");
+  const broken=new FileStorage(file);
+  await assert.rejects(broken.save());
+  assert.equal(await fs.readFile(file,"utf8"),"invalid");
+});
+
+test("Источник обложки определяется только безопасным доменом",async()=>{
+  const {imageOrigin}=await import("../server/static");
+  assert.equal(imageOrigin('bad"host',true,""),"");
+  assert.equal(imageOrigin("127.0.0.1:5000",false,""),"http://127.0.0.1:5000");
+  assert.equal(imageOrigin("untrusted.test",true,"https://example.org/a"),"https://example.org");
+});
+
+test("Для районов выбирается наибольшая площадь даже при меньшем числе вершин",async t=>{
+  process.env.DGIS_API_KEY="test";
+  t.after(()=>{delete process.env.DGIS_API_KEY;});
+  const {dgisProvider}=await import("../server/providers/dgis");
+  await dgisProvider.districtsInPolygon!({type:"MultiPolygon",coordinates:[
+    [[[1,1],[1.1,1],[1.2,1.1],[1.1,1.2],[1,1.2],[1,1]]],
+    [[[37,55],[38,55],[38,56],[37,56],[37,55]]]
+  ]});
+  assert.match(districtPolygon,/37\.000000 55\.000000/);
 });

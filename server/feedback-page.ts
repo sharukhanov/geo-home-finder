@@ -1,7 +1,7 @@
 // Human-readable page for reading collected feedback in a browser.
 // The raw JSON stays available via ?format=json.
 
-import type { Feedback } from "@shared/schema";
+import { feedbackContext, type Feedback } from "@shared/schema";
 
 const TYPE_LABELS: Record<string, string> = {
   work: "🏢 Работа",
@@ -42,6 +42,7 @@ function escapeHtml(value: string): string {
 }
 
 function formatMoscowTime(date: Date): string {
+  if (!Number.isFinite(date.getTime())) return "—";
   return new Intl.DateTimeFormat("ru-RU", {
     timeZone: "Europe/Moscow",
     day: "2-digit",
@@ -54,7 +55,8 @@ function formatMoscowTime(date: Date): string {
 function parseContext(raw: string | null): FeedbackContext | null {
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as FeedbackContext;
+    const result = feedbackContext.safeParse(JSON.parse(raw));
+    return result.success ? result.data : null;
   } catch {
     return null;
   }
@@ -69,10 +71,14 @@ function renderContext(context: FeedbackContext | null): string {
   if (places.length > 0) {
     const list = places
       .map((p) => {
-        const type = TYPE_LABELS[p.type ?? ""] ?? escapeHtml(p.type ?? "—");
-        const transport = TRANSPORT_LABELS[p.transport ?? ""] ?? "";
+        const type = escapeHtml(
+          p.type && Object.hasOwn(TYPE_LABELS, p.type) ? TYPE_LABELS[p.type] : (p.type ?? "—"),
+        );
+        const transport = escapeHtml(
+          p.transport && Object.hasOwn(TRANSPORT_LABELS, p.transport) ? TRANSPORT_LABELS[p.transport] : "",
+        );
         const hour = String(p.arrivalHour ?? 0).padStart(2, "0");
-        return `<li>${type} — ${transport}, до ${p.limitMinutes ?? "?"} мин, к ${hour}:00</li>`;
+        return `<li>${type} — ${transport}, до ${escapeHtml(String(p.limitMinutes ?? "?"))} мин, к ${escapeHtml(hour)}:00</li>`;
       })
       .join("");
     rows.push(`<div><b>Места (${places.length}):</b><ul>${list}</ul></div>`);
@@ -80,9 +86,7 @@ function renderContext(context: FeedbackContext | null): string {
     rows.push('<div class="muted">Мест не было</div>');
   }
 
-  rows.push(
-    `<div><b>Зона найдена:</b> ${context.hasOptimal ? "да" : "нет"}</div>`,
-  );
+  rows.push(`<div><b>Зона найдена:</b> ${context.hasOptimal ? "да" : "нет"}</div>`);
 
   if (context.approximate) {
     rows.push('<div class="warn">Приблизительный режим (без данных 2ГИС)</div>');
@@ -90,9 +94,7 @@ function renderContext(context: FeedbackContext | null): string {
 
   const districts = context.districts ?? [];
   if (districts.length > 0) {
-    rows.push(
-      `<div><b>Районы:</b> ${escapeHtml(districts.slice(0, 10).join(", "))}</div>`,
-    );
+    rows.push(`<div><b>Районы:</b> ${escapeHtml(districts.slice(0, 10).join(", "))}</div>`);
   }
 
   return rows.join("");
@@ -101,15 +103,16 @@ function renderContext(context: FeedbackContext | null): string {
 export function renderFeedbackPage(entries: Feedback[]): string {
   const likes = entries.filter((e) => e.rating === "like").length;
   const dislikes = entries.length - likes;
-  const withComment = entries.filter((e) => e.comment?.trim()).length;
+  const withComment = entries.filter((e) => typeof e.comment === "string" && e.comment.trim()).length;
   const share = entries.length > 0 ? Math.round((likes / entries.length) * 100) : 0;
 
   const cards = entries
     .map((entry) => {
       const isLike = entry.rating === "like";
-      const comment = entry.comment?.trim()
-        ? `<div class="comment">${escapeHtml(entry.comment)}</div>`
-        : '<div class="muted">Без комментария</div>';
+      const comment =
+        typeof entry.comment === "string" && entry.comment.trim()
+          ? `<div class="comment">${escapeHtml(entry.comment)}</div>`
+          : '<div class="muted">Без комментария</div>';
 
       return `
         <article class="card ${isLike ? "like" : "dislike"}">
@@ -117,7 +120,7 @@ export function renderFeedbackPage(entries: Feedback[]): string {
             <span class="thumb">${isLike ? "👍" : "👎"}</span>
             <span class="date">${formatMoscowTime(new Date(entry.createdAt))}</span>
             <span class="user" title="Анонимный идентификатор браузера">${escapeHtml(
-              entry.userId.slice(0, 8),
+              typeof entry.userId === "string" ? entry.userId.slice(0, 8) : "—",
             )}</span>
           </header>
           ${comment}
@@ -165,7 +168,7 @@ export function renderFeedbackPage(entries: Feedback[]): string {
 </head>
 <body>
 <div class="wrap">
-  <h1>Отзывы пользователей</h1>
+  <a href="/admin">К статистике</a><h1>Отзывы пользователей</h1>
   <div class="stats">
     <div class="stat"><b>${entries.length}</b><span>всего оценок</span></div>
     <div class="stat"><b>👍 ${likes}</b><span>полезно</span></div>

@@ -104,9 +104,11 @@ export function ControlPanel({
           it is reachable without opening the panel. */}
       {formVisible && (
         <div
-          className="px-6 pt-3 border-t border-slate-100 bg-white flex-none"
+          className="flex items-center gap-2 px-6 pt-3 border-t border-slate-100 bg-white flex-none"
           style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}
         >
+          {hasPoints && <Button variant="outline" type="button" disabled={addPending}
+            onClick={()=>{setShowForm(false);onClearSelectedPoint();}}>Отмена</Button>}
           <Button
             type="submit"
             form={FORM_ID}

@@ -1,4 +1,4 @@
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft } from "lucide-react";
 
@@ -16,6 +16,7 @@ export function Methodology({ open, onClose, showBack = false }: MethodologyProp
       <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="text-xl">Как считается зона</DialogTitle>
+          <DialogDescription className="sr-only">Что учитывается при расчёте времени в пути.</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 text-sm text-slate-700">

@@ -1,3 +1,4 @@
+import { useAddressOptions } from "./use-address-options";
 import { useState, useEffect, useRef } from "react";
 import { Input } from "@/components/ui/input";
 import { Loader2, Search } from "lucide-react";
@@ -34,6 +35,8 @@ export function AddressCheck({ onPointSelected }: AddressCheckProps) {
   const [failed, setFailed] = useState(false);
   const skipSearchRef = useRef(false);
 
+  const menu = useAddressOptions(suggestions, item=>void check(item));
+
   // Search as the user types, same behaviour as the add-place form.
   useEffect(() => {
     setEmpty(false);
@@ -69,7 +72,9 @@ export function AddressCheck({ onPointSelected }: AddressCheckProps) {
   }, [query]);
 
   const check = async (suggestion: GeocodeResult) => {
-    skipSearchRef.current = true;
+    if (isChecking) return;
+    menu.hide();
+    skipSearchRef.current = query !== suggestion.displayName;
     setSuggestions([]);
     setQuery(suggestion.displayName);
     onPointSelected({ lat: suggestion.latitude, lng: suggestion.longitude });
@@ -108,13 +113,25 @@ export function AddressCheck({ onPointSelected }: AddressCheckProps) {
         Выберите адрес из списка. Оценка маршрутов может отличаться от расчёта зоны на будний день.
       </p>
 
-      <div className="relative">
+      <div className="relative" ref={menu.box}>
         <Input
           placeholder="Например: Славянский бульвар"
           value={query}
           aria-label="Адрес квартиры"
+          {...menu.input}
+          onKeyDown={(e)=>{
+            menu.input.onKeyDown(e);
+            if(!e.defaultPrevented && e.key==="Enter" && !e.nativeEvent.isComposing){
+              const value=query.trim();
+              if(/^[-+]?\d+(?:\.\d+)?\s*,\s*[-+]?\d+(?:\.\d+)?$/.test(value)){
+                const [latitude,longitude]=value.split(",").map(Number);
+                if(Math.abs(latitude)<=90 && Math.abs(longitude)<=180)void check({latitude,longitude,displayName:value});
+              } else if(suggestions.length)menu.show();
+            }
+          }}
           disabled={isChecking}
           onChange={(e) => {
+            menu.show();
             setQuery(e.target.value);
             setChecked(null);
             setSuggestions([]);
@@ -131,13 +148,13 @@ export function AddressCheck({ onPointSelected }: AddressCheckProps) {
           )}
         </span>
 
-        {suggestions.length > 0 && (
-          <ul className="absolute z-50 mt-1 w-full max-h-52 overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg">
+        {menu.visible && (
+          <ul id={menu.id} role="listbox" className="absolute z-50 mt-1 w-full max-h-52 overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg">
             {suggestions.map((s, i) => (
-              <li key={`${s.latitude},${s.longitude},${i}`}>
+              <li {...menu.option(i)} key={`${s.latitude},${s.longitude},${i}`}>
                 <button
                   type="button"
-                  onClick={() => check(s)}
+                  tabIndex={-1} onClick={() => check(s)}
                   className="block w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
                 >
                   {s.displayName}

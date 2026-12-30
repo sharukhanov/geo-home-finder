@@ -8,7 +8,7 @@ import {
   DialogContent,
   DialogFooter,
   DialogHeader,
-  DialogTitle,
+  DialogDescription, DialogTitle,
 } from "@/components/ui/dialog";
 import {
   Select,
@@ -20,7 +20,7 @@ import {
 import { apiRequest } from "@/lib/queryClient";
 import { getUserId } from "@/lib/user-id";
 import { useToast } from "@/hooks/use-toast";
-import { POINT_TYPES, TRANSPORT_CHOICES } from "@/lib/point-types";
+import { POINT_TYPES, TRANSPORT_CHOICES, getPointType } from "@/lib/point-types";
 import type { AttractionPoint } from "@shared/schema";
 
 interface EditPointDialogProps {
@@ -47,7 +47,7 @@ export function EditPointDialog({ point, onClose }: EditPointDialogProps) {
     if (!point) return;
     setType(point.type);
     setTransport(point.transport);
-    setMinutes([Math.min(point.travelTimeMinutes, 60)]);
+    setMinutes([Math.min(Math.max(10,point.travelTimeMinutes), 60)]);
     setArrivalHour(point.arrivalHour);
   }, [point]);
 
@@ -57,6 +57,7 @@ export function EditPointDialog({ point, onClose }: EditPointDialogProps) {
       await apiRequest("PATCH", `/api/attraction-points/${point.id}`, {
         userId: getUserId(),
         type,
+        name: getPointType(type).name,
         transport,
         travelTimeMinutes: minutes[0],
         arrivalHour,
@@ -81,11 +82,12 @@ export function EditPointDialog({ point, onClose }: EditPointDialogProps) {
       <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Изменить место</DialogTitle>
+          <DialogDescription className="sr-only">Измените тип места, транспорт и время в пути.</DialogDescription>
         </DialogHeader>
 
         {point && (
           <div className="space-y-5">
-            <div className="text-sm text-slate-600 bg-slate-50 rounded-md p-2 truncate">
+            <div className="text-sm text-slate-600 bg-slate-50 rounded-md p-2 break-words">
               {point.address}
             </div>
 

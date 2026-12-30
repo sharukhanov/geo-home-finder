@@ -28,3 +28,8 @@ function pick(): IStorage {
 }
 
 export const storage: IStorage = pick();
+
+export async function flushStorage() {
+  if (storage instanceof FileStorage) await storage.save();
+  if (storage instanceof DbStorage) await (await import("./db")).pool.end();
+}

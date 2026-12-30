@@ -1,5 +1,6 @@
 // Local entry point only. Do not import the user's environment into Vite or the database.
-import { readFileSync, watchFile } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { readFileSync, watchFile, writeFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 
 delete process.env.DATABASE_URL;
@@ -12,6 +13,20 @@ Object.assign(process.env, {
   GEOCODER_USER_AGENT: "Fatera/1.0 (https://github.com/sharukhanov/geo-home-finder)",
   FATERA_LIVE_PILOT: "1",
 });
+
+// A separate local-only login. Do not copy production credentials onto this machine.
+const loginFile = ".env.admin.local";
+delete process.env.ADMIN_TOKEN;
+try {
+  try {
+    writeFileSync(loginFile, randomBytes(32).toString("base64url") + "\n", { mode: 0o600, flag: "wx" });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  }
+  process.env.ADMIN_TOKEN = readFileSync(loginFile, "utf8").trim();
+} catch {
+  console.warn("Local administration disabled");
+}
 
 function refreshKey() {
   let key = "";

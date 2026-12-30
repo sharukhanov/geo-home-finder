@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 
 interface OnboardingProps {
   open: boolean;
@@ -49,6 +49,7 @@ export function Onboarding({ open, onClose, onShowMethodology }: OnboardingProps
           <DialogTitle className="text-xl font-bold text-slate-900">
             Где жить, чтобы меньше ездить?
           </DialogTitle>
+          <DialogDescription className="sr-only">Как подобрать удобную зону проживания.</DialogDescription>
           <p className="text-sm text-slate-600 mt-2">
             В этом примере до офиса в Москва-Сити и до МГУ нужно добираться за 40 минут. Зелёным отмечены места, которые подходят для обеих поездок.
           </p>

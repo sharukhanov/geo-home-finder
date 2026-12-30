@@ -9,10 +9,14 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "@shared/schema";
 
 export const pool = new Pool({
+  connectionTimeoutMillis: 4000,
+  statement_timeout: 12000,
   connectionString: process.env.DATABASE_URL,
   // Managed providers usually require SSL; allow self-signed certs.
   ssl: process.env.PGSSL === "disable" ? false : { rejectUnauthorized: false },
 });
+
+pool.on("error", () => console.error("Database connection interrupted"));
 
 export const db = drizzle(pool, { schema });
 

@@ -121,6 +121,7 @@ export function ResultCard({
           context={{
             hasOptimal,
             approximate,
+            districts: districts.slice(0,20),
             places: points.map((p) => ({
               type: p.type,
               transport: p.transport,
