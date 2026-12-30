@@ -11,6 +11,42 @@ import {
   type Place,
 } from "../client/src/pilot/places";
 
+test("В «Где поесть» у каждого заведения один фильтр, магазины и клубы остаются отдельно", () => {
+  for (const [subclass, venue] of Object.entries({
+    cafe: "cafes",
+    coffee_shop: "coffee",
+    restaurant: "restaurants",
+    fast_food: "quick",
+    food_court: "courts",
+    bakery: "bakeries",
+    pastry: "bakeries",
+    ice_cream: "bakeries",
+    bar: "bars",
+    pub: "bars",
+  })) {
+    const item = placeDetails({ subclass });
+    assert.equal(item?.category, "dining");
+    assert.equal(item?.venue, venue);
+    assert.ok(item?.venueLabel);
+  }
+  assert.equal(placeDetails({ class: "bar", subclass: "nightclub" })?.category, "entertainment");
+  assert.equal(placeDetails({ class: "shop", subclass: "coffee", name: "Кофе в зёрнах" }), undefined);
+  assert.equal(placeDetails({ class: "shop", subclass: "deli", name: "Кофе" })?.category, "food");
+});
+
+test("Кофейни с общей меткой кафе или быстрого питания распознаются по кухне и названию", () => {
+  for (const tags of [
+    { subclass: "cafe", cuisine: "coffee_shop" },
+    { subclass: "cafe", name: "Кофейня у парка" },
+    { subclass: "fast_food", name: "One Price Coffee" },
+    { subclass: "fast_food", name: "Pravda", "name:ru": "Правда Кофе" },
+  ]) {
+    assert.equal(placeDetails(tags)?.venue, "coffee");
+  }
+  assert.equal(placeDetails({ class: "restaurant", name: "Кофе и кухня" })?.venue, "restaurants");
+  assert.equal(placeDetails({ class: "cafe", name: "Брусника" })?.venue, "cafes");
+});
+
 test("Торговый центр попадает в развлечения, супермаркет остаётся в продуктовых", () => {
   assert.deepEqual(placeDetails({ class: "shop", subclass: "mall", name: "Mall", "name:ru": "ТЦ Тест" }), {
     category: "entertainment",

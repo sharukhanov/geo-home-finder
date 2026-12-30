@@ -12,8 +12,11 @@ export type Category =
   | "health"
   | "pharmacy"
   | "transport"
+  | "dining"
   | "entertainment";
-export type Venue = "malls" | "cinemas" | "theatres" | "culture" | "games" | "family" | "nightlife";
+type Leisure = "malls" | "cinemas" | "theatres" | "culture" | "games" | "family" | "nightlife";
+type Dining = "cafes" | "coffee" | "restaurants" | "quick" | "courts" | "bakeries" | "bars";
+export type Venue = Leisure | Dining;
 export type Place = {
   id: string;
   category: Category;
@@ -23,8 +26,21 @@ export type Place = {
   latitude: number;
   longitude: number;
 };
-type Kind = [Exclude<Category, "entertainment">, string] | ["entertainment", string, Venue];
+type Kind =
+  | [Exclude<Category, "entertainment" | "dining">, string]
+  | ["entertainment", string, Leisure]
+  | ["dining", string, Dining];
 const kinds: Record<string, Kind> = {
+  cafe: ["dining", "Кафе", "cafes"],
+  coffee_shop: ["dining", "Кофейня", "coffee"],
+  restaurant: ["dining", "Ресторан", "restaurants"],
+  fast_food: ["dining", "Фастфуд", "quick"],
+  food_court: ["dining", "Фуд-корт", "courts"],
+  bakery: ["dining", "Пекарня", "bakeries"],
+  pastry: ["dining", "Кондитерская", "bakeries"],
+  ice_cream: ["dining", "Мороженое", "bakeries"],
+  bar: ["dining", "Бар", "bars"],
+  pub: ["dining", "Паб", "bars"],
   mall: ["entertainment", "Торговый центр", "malls"],
   cinema: ["entertainment", "Кинотеатр", "cinemas"],
   theatre: ["entertainment", "Театр", "theatres"],
@@ -100,11 +116,17 @@ export function tilesFor(area: MultiPolygon) {
   return list.sort((a, b) => distance(a) - distance(b));
 }
 
+// Tiles often tag coffee shops as cafes or takeaway counters. Never reclassify retail shops by name.
+const coffeeName = /кофе|coffee|кофикс|старбакс|starbucks/i;
+
 export function placeDetails(p: Record<string, string | number | boolean>) {
   // Use the specific tag: a gallery and a street sculpture can share the same class.
   const kind = String(p.subclass || p.class);
   if (!Object.hasOwn(kinds, kind)) return;
-  const [category, fallback, venue] = kinds[kind];
+  const coffee =
+    (kind === "cafe" || kind === "fast_food") &&
+    (p.cuisine === "coffee_shop" || coffeeName.test(String(p["name:ru"] || p.name || "")));
+  const [category, fallback, venue] = kinds[coffee ? "coffee_shop" : kind];
   const displayName = String(p["name:ru"] || p.name || fallback);
   return { category, displayName, ...(venue && { venue, venueLabel: fallback }) };
 }

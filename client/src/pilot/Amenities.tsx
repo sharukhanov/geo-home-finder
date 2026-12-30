@@ -16,6 +16,14 @@ import {
   Gamepad2,
   FerrisWheel,
   Music2,
+  Utensils,
+  Coffee,
+  CupSoda,
+  Soup,
+  Pizza,
+  Store,
+  Croissant,
+  Beer,
   ChevronRight,
   ArrowLeft,
   X,
@@ -43,9 +51,12 @@ const groups: [Category, string, typeof Trees][] = [
   ["health", "Медицина", Hospital],
   ["pharmacy", "Аптеки", Pill],
   ["entertainment", "Развлечения", Ticket],
+  ["dining", "Где поесть", Utensils],
 ];
 
-const venues: [Venue | "entertainment", string, typeof Trees][] = [
+type Filter = Category | Venue;
+type Option = [Filter, string, typeof Trees];
+const venues: Option[] = [
   ["entertainment", "Все места", Ticket],
   ["malls", "Торговые центры", ShoppingBag],
   ["cinemas", "Кинотеатры", Popcorn],
@@ -55,6 +66,39 @@ const venues: [Venue | "entertainment", string, typeof Trees][] = [
   ["family", "Семейный досуг", FerrisWheel],
   ["nightlife", "Ночные клубы", Music2],
 ];
+
+const dining: Option[] = [
+  ["dining", "Все места", Utensils],
+  ["cafes", "Кафе", CupSoda],
+  ["restaurants", "Рестораны", Soup],
+  ["coffee", "Кофейни", Coffee],
+  ["quick", "Фастфуд", Pizza],
+  ["courts", "Фуд-корты", Store],
+  ["bakeries", "Пекарни и десерты", Croissant],
+  ["bars", "Бары и пабы", Beer],
+];
+
+const sections = new Map<Filter, Option[]>([
+  ["entertainment", venues],
+  ["dining", dining],
+]);
+const sectionByFilter = new Map<Filter, { title: string; options: Option[] }>();
+for (const [id, title] of groups) {
+  const options = sections.get(id);
+  if (!options) continue;
+  const section = { title, options };
+  for (const [filter] of options) sectionByFilter.set(filter, section);
+}
+
+const guidance: Partial<Record<Filter, string>> = {
+  coffee: "Кофейни определяем по типу и названию. Некоторые могут остаться в разделах «Кафе» и «Фастфуд».",
+  food: "Показаны продуктовые магазины. Нажмите на метку, чтобы узнать больше.",
+};
+const placeCount = new Intl.PluralRules("ru");
+function countLabel(count: number) {
+  const form = placeCount.select(count);
+  return form === "one" ? "место" : form === "few" ? "места" : "мест";
+}
 
 function placeTitle({ venueLabel, displayName }: Place) {
   return venueLabel && venueLabel !== displayName ? venueLabel + " — " + displayName : displayName;
@@ -136,11 +180,11 @@ export default function Amenities({
   close: () => void;
   reframe: () => void;
 }) {
-  const [category, select] = useState<Category | Venue>("parks");
-  const previous = useRef<Category | Venue>("parks");
-  const leisure = venues.some(([id]) => id === category);
-  const options = leisure ? venues : groups;
-  const heading = leisure ? "Развлечения" : "Что есть в этой зоне?";
+  const [category, select] = useState<Filter>("parks");
+  const previous = useRef<Filter>("parks");
+  const section = sectionByFilter.get(category);
+  const options = section?.options ?? groups;
+  const heading = section?.title ?? "Что есть в этой зоне?";
   const [status, setStatus] = useState<"loading" | "ready" | "failed" | "large" | "more">("loading");
   const [items, setItems] = useState<Place[]>([]);
   const [attempt, retry] = useState(0);
@@ -195,8 +239,8 @@ export default function Amenities({
 
   const label = options.find((g) => g[0] === category)![1];
   const buckets = useMemo(() => {
-    const data = new Map<Category | Venue, Place[]>();
-    for (const [id] of [...groups, ...venues]) data.set(id, []);
+    const data = new Map<Filter, Place[]>();
+    for (const [id] of [...groups, ...venues, ...dining]) data.set(id, []);
     for (const place of items) {
       data.get(place.category)!.push(place);
       if (place.venue) data.get(place.venue)!.push(place);
@@ -204,15 +248,15 @@ export default function Amenities({
     return data;
   }, [items]);
   const active = buckets.get(category)!;
-  function choose(id: Category | Venue) {
-    if (!leisure && id === "entertainment") previous.current = category;
+  function choose(id: Filter) {
+    if (!section && sections.has(id)) previous.current = category;
     select(id);
     reframe();
   }
   useEffect(() => {
     const container = grid.current?.closest("aside");
     if (container) container.scrollTop = 0;
-  }, [leisure]);
+  }, [section]);
   useEffect(() => {
     const icon = grid.current?.querySelector<SVGElement>('button[aria-pressed="true"] svg');
     if (icon) return markers(map, active, icon, label);
@@ -221,7 +265,7 @@ export default function Amenities({
   return (
     <section className="amenities" aria-label={heading}>
       <div className="amenities-heading">
-        {leisure && (
+        {section && (
           <button aria-label="Назад к инфраструктуре" onClick={() => choose(previous.current)}>
             <ArrowLeft size={20} />
           </button>
@@ -234,17 +278,21 @@ export default function Amenities({
       <div className="poi-grid" ref={grid}>
         {options.map(([id, text, Icon]) => {
           const count = buckets.get(id)!.length;
-          const drillDown = !leisure && id === "entertainment";
+          const drillDown = !section && sections.has(id);
+          const total = status === "ready" ? count : count ? count + "+" : "…";
           return (
             <button
               key={id}
-              className={drillDown ? "leisure-entry" : undefined}
+              className={drillDown ? "poi-section" : undefined}
               onClick={() => choose(id)}
               aria-pressed={drillDown ? undefined : category === id}
             >
               <Icon size={18} />
               <span>{text}</span>
-              <b>{status === "ready" ? count : count ? count + "+" : "…"}</b>
+              <b>
+                {total}
+                {drillDown && status === "ready" && " " + countLabel(count)}
+              </b>
               {drillDown && <ChevronRight size={17} />}
             </button>
           );
@@ -268,9 +316,8 @@ export default function Amenities({
         {status === "ready" &&
           (!active.length
             ? "В этой категории на карте нет меток внутри зоны."
-            : category === "food"
-              ? "Показаны продуктовые магазины. Нажмите на метку, чтобы узнать больше."
-              : "Нажмите на число, чтобы приблизить, или на значок, чтобы узнать название.")}
+            : (guidance[category] ??
+              "Нажмите на число, чтобы приблизить, или на значок, чтобы узнать название."))}
       </div>
       <small>
         По меткам{" "}
