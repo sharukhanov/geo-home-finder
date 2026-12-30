@@ -1568,6 +1568,11 @@
 .pilot .amenities-heading button {
   width: 40px;
   color: var(--muted);
+}
+.pilot .amenities-heading button:first-child {
+  margin-left: -8px;
+}
+.pilot .amenities-heading button:last-child {
   margin-right: -8px;
 }
 .pilot .poi-grid {
@@ -1589,6 +1594,16 @@
 }
 .pilot .poi-grid svg {
   color: #a7c7d7;
+}
+.pilot .poi-grid .leisure-entry {
+  grid-column: 1/-1;
+}
+.pilot .poi-grid .leisure-entry svg:first-child {
+  color: #ffe5a7;
+}
+.pilot .poi-grid button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .pilot .poi-grid b {
   font-weight: 620;

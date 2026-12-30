@@ -3,15 +3,43 @@ import { PbfReader } from "pbf";
 import type { MultiPolygon } from "geojson";
 import { inZone } from "./model";
 
-export type Category = "parks" | "food" | "school" | "kids" | "sports" | "health" | "pharmacy" | "transport";
+export type Category =
+  | "parks"
+  | "food"
+  | "school"
+  | "kids"
+  | "sports"
+  | "health"
+  | "pharmacy"
+  | "transport"
+  | "entertainment";
+export type Venue = "malls" | "cinemas" | "theatres" | "culture" | "games" | "family" | "nightlife";
 export type Place = {
   id: string;
   category: Category;
+  venue?: Venue;
+  venueLabel?: string;
   displayName: string;
   latitude: number;
   longitude: number;
 };
-const kinds: Record<string, [Category, string]> = {
+type Kind = [Exclude<Category, "entertainment">, string] | ["entertainment", string, Venue];
+const kinds: Record<string, Kind> = {
+  mall: ["entertainment", "Торговый центр", "malls"],
+  cinema: ["entertainment", "Кинотеатр", "cinemas"],
+  theatre: ["entertainment", "Театр", "theatres"],
+  museum: ["entertainment", "Музей", "culture"],
+  gallery: ["entertainment", "Галерея", "culture"],
+  arts_centre: ["entertainment", "Культурный центр", "culture"],
+  escape_game: ["entertainment", "Квест", "games"],
+  bowling_alley: ["entertainment", "Боулинг", "games"],
+  billiards: ["entertainment", "Бильярд", "games"],
+  amusement_arcade: ["entertainment", "Игровой центр", "games"],
+  theme_park: ["entertainment", "Парк развлечений", "family"],
+  water_park: ["entertainment", "Аквапарк", "family"],
+  zoo: ["entertainment", "Зоопарк", "family"],
+  aquarium: ["entertainment", "Океанариум", "family"],
+  nightclub: ["entertainment", "Ночной клуб", "nightlife"],
   park: ["parks", "Парк"],
   supermarket: ["food", "Супермаркет"],
   convenience: ["food", "Продуктовый магазин"],
@@ -72,6 +100,15 @@ export function tilesFor(area: MultiPolygon) {
   return list.sort((a, b) => distance(a) - distance(b));
 }
 
+export function placeDetails(p: Record<string, string | number | boolean>) {
+  // Use the specific tag: a gallery and a street sculpture can share the same class.
+  const kind = String(p.subclass || p.class);
+  if (!Object.hasOwn(kinds, kind)) return;
+  const [category, fallback, venue] = kinds[kind];
+  const displayName = String(p["name:ru"] || p.name || fallback);
+  return { category, displayName, ...(venue && { venue, venueLabel: fallback }) };
+}
+
 export function readPlaces(buffer: ArrayBuffer, { x, y }: Tile) {
   const layer = new VectorTile(new PbfReader(buffer)).layers.poi;
   const result: Place[] = [];
@@ -80,19 +117,16 @@ export function readPlaces(buffer: ArrayBuffer, { x, y }: Tile) {
     const f = layer.feature(i),
       p = f.properties;
     if (f.type !== 1) continue;
-    const kind = String(p.subclass || p.class);
-    if (!Object.hasOwn(kinds, kind)) continue;
-    const [category, fallback] = kinds[kind];
+    const details = placeDetails(p);
+    if (!details) continue;
     const g = f.toGeoJSON(x, y, z).geometry;
     if (g.type !== "Point") continue;
     const [longitude, latitude] = g.coordinates;
-    const displayName = String(p["name:ru"] || p.name || fallback);
     result.push({
-      category,
+      ...details,
       longitude,
       latitude,
-      displayName,
-      id: String(f.id ?? [longitude, latitude, kind, displayName].join("/")),
+      id: String(f.id ?? [longitude, latitude, p.subclass || p.class, details.displayName].join("/")),
     });
   }
   return result;

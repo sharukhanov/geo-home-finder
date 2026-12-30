@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Trees,
   ShoppingBasket,
@@ -8,11 +8,30 @@ import {
   Hospital,
   Pill,
   BusFront,
+  Ticket,
+  ShoppingBag,
+  Popcorn,
+  Drama,
+  Landmark,
+  Gamepad2,
+  FerrisWheel,
+  Music2,
+  ChevronRight,
+  ArrowLeft,
   X,
 } from "lucide-react";
 import L from "leaflet";
 import type { MultiPolygon } from "geojson";
-import { groupPlaces, collect, tilesFor, loadTile, source, type Category, type Place } from "./places";
+import {
+  groupPlaces,
+  collect,
+  tilesFor,
+  loadTile,
+  source,
+  type Category,
+  type Venue,
+  type Place,
+} from "./places";
 
 const groups: [Category, string, typeof Trees][] = [
   ["parks", "Парки", Trees],
@@ -23,7 +42,23 @@ const groups: [Category, string, typeof Trees][] = [
   ["transport", "Транспорт", BusFront],
   ["health", "Медицина", Hospital],
   ["pharmacy", "Аптеки", Pill],
+  ["entertainment", "Развлечения", Ticket],
 ];
+
+const venues: [Venue | "entertainment", string, typeof Trees][] = [
+  ["entertainment", "Все места", Ticket],
+  ["malls", "Торговые центры", ShoppingBag],
+  ["cinemas", "Кинотеатры", Popcorn],
+  ["theatres", "Театры", Drama],
+  ["culture", "Музеи и галереи", Landmark],
+  ["games", "Игры и квесты", Gamepad2],
+  ["family", "Семейный досуг", FerrisWheel],
+  ["nightlife", "Ночные клубы", Music2],
+];
+
+function placeTitle({ venueLabel, displayName }: Place) {
+  return venueLabel && venueLabel !== displayName ? venueLabel + " — " + displayName : displayName;
+}
 
 function markers(map: L.Map, places: Place[], icon: SVGElement, label: string) {
   const layer = L.layerGroup().addTo(map);
@@ -46,7 +81,7 @@ function markers(map: L.Map, places: Place[], icon: SVGElement, label: string) {
       const node = document.createElement("span");
       if (many) node.textContent = String(cell.length);
       else node.append(icon.cloneNode(true));
-      const title = many ? label + " (" + cell.length + ")" : p.displayName;
+      const title = many ? label + " (" + cell.length + ")" : placeTitle(p);
       const marker = L.marker(latlng, {
         icon: L.divIcon({ className: "poi-marker", html: node, iconSize: [34, 34] }),
         title,
@@ -64,11 +99,11 @@ function markers(map: L.Map, places: Place[], icon: SVGElement, label: string) {
       } else {
         const content = document.createElement("div");
         const category = document.createElement("small");
-        category.textContent = label;
+        category.textContent = !many && p.venueLabel && p.venueLabel !== p.displayName ? p.venueLabel : label;
         content.append(category);
         for (const place of cell) {
           const name = document.createElement("strong");
-          name.textContent = place.displayName;
+          name.textContent = many ? placeTitle(place) : place.displayName;
           content.append(name);
         }
         marker.bindPopup(content, {
@@ -101,7 +136,11 @@ export default function Amenities({
   close: () => void;
   reframe: () => void;
 }) {
-  const [category, select] = useState<Category>("parks");
+  const [category, select] = useState<Category | Venue>("parks");
+  const previous = useRef<Category | Venue>("parks");
+  const leisure = venues.some(([id]) => id === category);
+  const options = leisure ? venues : groups;
+  const heading = leisure ? "Развлечения" : "Что есть в этой зоне?";
   const [status, setStatus] = useState<"loading" | "ready" | "failed" | "large" | "more">("loading");
   const [items, setItems] = useState<Place[]>([]);
   const [attempt, retry] = useState(0);
@@ -154,42 +193,59 @@ export default function Amenities({
     return () => ctrl.abort();
   }, [area, attempt]);
 
-  const label = groups.find((g) => g[0] === category)![1];
-  const active = items.filter((p) => p.category === category);
+  const label = options.find((g) => g[0] === category)![1];
+  const buckets = useMemo(() => {
+    const data = new Map<Category | Venue, Place[]>();
+    for (const [id] of [...groups, ...venues]) data.set(id, []);
+    for (const place of items) {
+      data.get(place.category)!.push(place);
+      if (place.venue) data.get(place.venue)!.push(place);
+    }
+    return data;
+  }, [items]);
+  const active = buckets.get(category)!;
+  function choose(id: Category | Venue) {
+    if (!leisure && id === "entertainment") previous.current = category;
+    select(id);
+    reframe();
+  }
+  useEffect(() => {
+    const container = grid.current?.closest("aside");
+    if (container) container.scrollTop = 0;
+  }, [leisure]);
   useEffect(() => {
     const icon = grid.current?.querySelector<SVGElement>('button[aria-pressed="true"] svg');
-    if (icon)
-      return markers(
-        map,
-        items.filter((p) => p.category === category),
-        icon,
-        label,
-      );
-  }, [map, items, category, label]);
+    if (icon) return markers(map, active, icon, label);
+  }, [map, active, label]);
 
   return (
-    <section className="amenities" aria-label="Что есть в этой зоне?">
+    <section className="amenities" aria-label={heading}>
       <div className="amenities-heading">
-        <h2>Что есть в этой зоне?</h2>
+        {leisure && (
+          <button aria-label="Назад к инфраструктуре" onClick={() => choose(previous.current)}>
+            <ArrowLeft size={20} />
+          </button>
+        )}
+        <h2>{heading}</h2>
         <button onClick={close} aria-label="Закрыть инфраструктуру">
           <X size={20} />
         </button>
       </div>
       <div className="poi-grid" ref={grid}>
-        {groups.map(([id, text, Icon]) => {
-          const count = items.filter((p) => p.category === id).length;
+        {options.map(([id, text, Icon]) => {
+          const count = buckets.get(id)!.length;
+          const drillDown = !leisure && id === "entertainment";
           return (
             <button
               key={id}
-              onClick={() => {
-                select(id);
-                reframe();
-              }}
-              aria-pressed={category === id}
+              className={drillDown ? "leisure-entry" : undefined}
+              onClick={() => choose(id)}
+              aria-pressed={drillDown ? undefined : category === id}
             >
               <Icon size={18} />
               <span>{text}</span>
               <b>{status === "ready" ? count : count ? count + "+" : "…"}</b>
+              {drillDown && <ChevronRight size={17} />}
             </button>
           );
         })}

@@ -1,7 +1,53 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { MultiPolygon } from "geojson";
-import { collect, groupPlaces, tilesFor, source, loadTile, type Place } from "../client/src/pilot/places";
+import {
+  collect,
+  groupPlaces,
+  tilesFor,
+  source,
+  loadTile,
+  placeDetails,
+  type Place,
+} from "../client/src/pilot/places";
+
+test("Торговый центр попадает в развлечения, супермаркет остаётся в продуктовых", () => {
+  assert.deepEqual(placeDetails({ class: "shop", subclass: "mall", name: "Mall", "name:ru": "ТЦ Тест" }), {
+    category: "entertainment",
+    venue: "malls",
+    venueLabel: "Торговый центр",
+    displayName: "ТЦ Тест",
+  });
+  assert.equal(placeDetails({ class: "grocery", subclass: "supermarket" })?.category, "food");
+  assert.equal(placeDetails({ class: "shop", subclass: "clothes" }), undefined);
+});
+
+test("Фильтры досуга различают типы заведений и исключают дворовые площадки, арт-объекты и обычные парки", () => {
+  for (const [subclass, venue] of Object.entries({
+    cinema: "cinemas",
+    theatre: "theatres",
+    museum: "culture",
+    gallery: "culture",
+    arts_centre: "culture",
+    escape_game: "games",
+    bowling_alley: "games",
+    amusement_arcade: "games",
+    billiards: "games",
+    theme_park: "family",
+    water_park: "family",
+    zoo: "family",
+    aquarium: "family",
+    nightclub: "nightlife",
+  })) {
+    const item = placeDetails({ subclass });
+    assert.equal(item?.category, "entertainment");
+    assert.equal(item?.venue, venue);
+    assert.ok(item?.displayName);
+  }
+  assert.equal(placeDetails({ class: "art_gallery", subclass: "artwork" }), undefined);
+  assert.equal(placeDetails({ class: "playground" }), undefined);
+  assert.equal(placeDetails({ class: "park" })?.category, "parks");
+});
 
 const square = (x: number, y: number, d: number) => [
   [x, y],
