@@ -10,18 +10,15 @@ type Props = {
   points: Point[];
   area?: Area;
   selected?: GeocodeResult;
-  checking: boolean;
   picking: boolean;
   preview: boolean;
   showContours: boolean;
   collapsed: boolean;
   editing: boolean;
   editingId?: number;
-  cityJump: boolean;
   onGroup: (points: Point[]) => void;
   onPick: (point: GeocodeResult) => void;
   onEdit: (point: Point) => void;
-  center?: [number, number];
 };
 
 function pin(text: string, color: string, index?: number | string) {
@@ -47,7 +44,7 @@ export default function CityMap(props: Props) {
   const [vector, setVector] = useState<import("maplibre-gl").Map>();
   const wasEditing = useRef(false);
   const [unavailable, setUnavailable] = useState(false);
-  const { points, area, selected, checking, preview, center, showContours, collapsed } = props;
+  const { points, area, selected, preview, showContours, collapsed } = props;
   useEffect(() => {
     const el = container.current!;
     const m = (map.current = L.map(el, {
@@ -143,12 +140,11 @@ export default function CityMap(props: Props) {
       const point = group[0],
         i = points.indexOf(point);
       const multiple = group.length > 1;
-      const title =
-        props.editing || checking
-          ? "Выбрать адрес " + point.address
-          : multiple
-            ? "Точки по этому адресу — " + group.map((p) => p.name).join(", ")
-            : "Изменить точку " + point.name;
+      const title = props.editing
+        ? "Выбрать адрес " + point.address
+        : multiple
+          ? "Точки по этому адресу — " + group.map((p) => p.name).join(", ")
+          : "Изменить точку " + point.name;
       const marker = L.marker([point.latitude, point.longitude], {
         icon: multiple
           ? pin("Точек — " + group.length, "#c0d8e6", "×" + group.length)
@@ -160,7 +156,7 @@ export default function CityMap(props: Props) {
       marker.getElement()?.setAttribute("aria-label", title);
       marker.on("click", () => {
         const cb = callbacks.current;
-        if (cb.editing || cb.checking)
+        if (cb.editing)
           cb.onPick({ latitude: point.latitude, longitude: point.longitude, displayName: point.address });
         else if (multiple) cb.onGroup(group);
         else cb.onEdit(point);
@@ -168,7 +164,7 @@ export default function CityMap(props: Props) {
     });
     if (selected) {
       L.marker([selected.latitude, selected.longitude], {
-        icon: pin(checking ? "Адрес" : "Выбрано", checking ? "var(--address-color, #b6c6d6)" : "#65eac1"),
+        icon: pin("Выбрано", "#65eac1"),
         interactive: false,
         keyboard: false,
         zIndexOffset: 2000,
@@ -191,10 +187,10 @@ export default function CityMap(props: Props) {
         spare && panel ? element.getBoundingClientRect().right - panel.getBoundingClientRect().left : 0;
       const destination = selected
         ? L.latLng(selected.latitude, selected.longitude)
-        : L.latLng(center || [55.746, 37.578]);
+        : L.latLng([55.746, 37.578]);
       // Keep the user's framing while picking a home or waiting for the new polygons.
-      if (!selected && !props.cityJump && (props.picking || (points.length && !area && !resetFrame))) return;
-      if (selected || !bounds.isValid() || props.cityJump) {
+      if (!selected && (props.picking || (points.length && !area && !resetFrame))) return;
+      if (selected || !bounds.isValid()) {
         if (moving) {
           m.panInside(destination, {
             animate: false,
@@ -227,12 +223,9 @@ export default function CityMap(props: Props) {
     points,
     area,
     selected,
-    checking,
     preview,
-    center,
     showContours,
     collapsed,
-    props.cityJump,
     props.picking,
     props.reframe,
     props.editing,

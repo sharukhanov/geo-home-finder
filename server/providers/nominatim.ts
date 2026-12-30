@@ -14,8 +14,8 @@ const USER_AGENT =
 
 const COUNTRY_CODES = process.env.GEOCODER_COUNTRY_CODES ?? "ru";
 const LANGUAGE = process.env.GEOCODER_LANGUAGE ?? "ru";
-// Keep fallback results local instead of matching words across the country.
-const VIEWBOX = process.env.GEOCODER_VIEWBOX ?? "37.2,55.4,38.0,56.0";
+// Regional deployments can optionally restrict the fallback search.
+const VIEWBOX = process.env.GEOCODER_VIEWBOX;
 
 interface NominatimPlace {
   display_name: string;
@@ -60,8 +60,7 @@ export const nominatimProvider: GeocodingProvider = {
       limit: String(limit),
       countrycodes: COUNTRY_CODES,
       addressdetails: "0",
-      viewbox: VIEWBOX,
-      bounded: "1",
+      ...(VIEWBOX ? { viewbox: VIEWBOX, bounded: "1" } : {}),
     }, submitted)) as NominatimPlace[];
 
     return places.map((place) => ({

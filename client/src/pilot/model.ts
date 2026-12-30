@@ -168,20 +168,18 @@ export function sameDestination(a: Point, b: Point) {
   );
 }
 
-export function relevantPlaces(items: GeocodeResult[], text: string, city: string) {
-  const terms =
+export function relevantPlaces(items: GeocodeResult[], text: string, city = "") {
+  const terms: string[] =
     text
       .toLowerCase()
       .replace(/ё/g, "е")
       .match(/[а-яa-z0-9]+/g) || [];
-  const words = terms.filter(
-    (t) => t.length >= 3 && !["улица", "проспект", "дом", "москва", "троицк", "коммунарка"].includes(t),
-  );
+  const words = terms.filter((t) => t.length >= 3 && !["улица", "проспект", "дом"].includes(t));
   const byCity = (p: GeocodeResult) => Number(normalize(p.displayName).includes(normalize(city)));
   return items
     .filter((p) => {
       const label = normalize(p.displayName);
-      if (terms.length > 1 && ["москва", "троицк", "коммунарка"].includes(label)) return false;
+      if (terms.length > 1 && terms.includes(label) && terms.some((term) => /\d/.test(term))) return false;
       return !words.length || words.some((t) => label.includes(t.slice(0, Math.max(3, t.length - 1))));
     })
     .sort((a, b) => byCity(b) - byCity(a));

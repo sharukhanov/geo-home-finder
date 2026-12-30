@@ -27,10 +27,8 @@
 .pilot .brand,
 .pilot .header-actions,
 .pilot .conditions,
-.pilot .arrival,
 .pilot .finder,
 .pilot .location,
-.pilot .journey,
 .pilot .transport,
 .pilot .limit {
   display: flex;
@@ -92,14 +90,7 @@
   color: #fff;
   font: inherit;
 }
-.pilot .cities {
-  position: relative;
-}
-.pilot .cities select {
-  padding: 0 22px 0 0;
-  font-weight: 510;
-}
-.pilot .cities svg,
+
 .pilot .transport svg:last-child {
   pointer-events: none;
   position: absolute;
@@ -120,10 +111,6 @@
 }
 .pilot .help svg {
   color: var(--mint);
-}
-.pilot .cities {
-  padding-left: 20px;
-  border-left: 1px solid var(--stroke);
 }
 
 /* The map and its controls */
@@ -555,7 +542,7 @@
 }
 .pilot .conditions {
   display: grid;
-  grid-template-columns: max-content auto 1fr;
+  grid-template-columns: max-content 1fr;
   gap: 0 12px;
   margin: 7px 0 0 calc(var(--pin-width) + 13px);
 }
@@ -571,14 +558,6 @@
 }
 .pilot .transport svg {
   color: var(--muted);
-}
-.pilot .arrival-time {
-  color: var(--muted);
-  font-size: 13px;
-  white-space: nowrap;
-}
-.pilot .conditions:not(:has(.arrival-time)) {
-  grid-template-columns: max-content 1fr;
 }
 .pilot .quick-add {
   display: none;
@@ -648,30 +627,12 @@
   background: var(--mint);
 }
 
-/* Edit and check */
+/* Edit */
 .pilot .location {
   margin-bottom: 20px;
 }
 .pilot .location span {
   flex: 1;
-}
-.pilot .presets {
-  position: relative;
-  min-height: 42px;
-  min-width: 38px;
-  display: grid;
-  place-items: center;
-}
-.pilot .presets svg {
-  pointer-events: none;
-}
-.pilot .presets select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  color: transparent;
-  min-height: 0;
 }
 .pilot .editor h3,
 .pilot .time {
@@ -696,24 +657,6 @@
   color: var(--mint);
   background: #23484d;
   box-shadow: inset 0 0 0 1px #529b8c;
-}
-.pilot .arrival,
-.pilot .journey {
-  justify-content: space-between;
-  margin: 10px 0;
-}
-.pilot .journey {
-  padding: 10px 0;
-  overflow-wrap: anywhere;
-}
-.pilot .journey span {
-  flex: none;
-}
-.pilot .arrival select {
-  appearance: auto;
-  padding: 0 12px;
-  background: var(--surface);
-  border-radius: 8px;
 }
 .pilot dialog {
   background: var(--ink);
@@ -783,18 +726,12 @@
   .pilot .brand svg {
     width: 26px;
   }
-  .pilot .cities select {
-    font-size: 14px;
-    max-width: 115px;
-    padding-right: 17px;
-  }
+
   .pilot .header-actions {
     gap: 14px;
     font-size: 13px;
   }
-  .pilot .cities {
-    padding-left: 12px;
-  }
+
   .pilot .help {
     width: 36px;
   }
@@ -851,7 +788,7 @@
     border-radius: 18px 18px 0 0;
     margin-top: -3px;
   }
-  .pilot aside:has(.editor, .check, #suggestions) {
+  .pilot aside:has(.editor, #suggestions) {
     max-height: calc(var(--app-h, 100dvh) * 0.67);
   }
   .pilot .inner {
@@ -964,9 +901,6 @@
   }
 }
 @media (max-width: 460px) {
-  .pilot:has(.leave) .cities {
-    display: none;
-  }
 }
 @media (max-width: 355px) {
   .pilot .list-heading h1 {
@@ -999,50 +933,6 @@
   }
 }
 
-.pilot .journey small {
-  display: block;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 400;
-}
-.pilot .journey span {
-  text-align: right;
-}
-.pilot .journey {
-  border-bottom: 1px solid var(--stroke);
-  padding: 10px 0;
-  margin: 0;
-}
-.pilot .check > small {
-  display: block;
-  margin-top: 12px;
-  color: var(--muted);
-}
-.pilot .pilot-feedback {
-  margin-top: 14px;
-}
-.pilot .pilot-feedback .text-xs {
-  color: #c6d6e1;
-  font-size: 14px;
-  line-height: 1.45;
-}
-.pilot .pilot-feedback textarea,
-.pilot .pilot-feedback button {
-  background: var(--surface);
-  color: var(--mint);
-  border: 1px solid #536576;
-  min-width: 40px;
-}
-.pilot .pilot-feedback textarea {
-  color: var(--text, #f4f8fc);
-  font-size: 16px;
-}
-.pilot .pilot-feedback textarea::placeholder {
-  color: var(--muted);
-}
-.pilot .pilot-feedback button:hover {
-  background: #26433f;
-}
 .pilot .map-status .retry-zone {
   pointer-events: auto;
   color: var(--mint);
@@ -1111,13 +1001,6 @@
   .pilot .map-status:has(.retry-zone) span {
     display: block;
   }
-}
-
-.pilot:has(.check[data-verdict="over"]) {
-  --address-color: #ffd08c;
-}
-.pilot:has(.check[data-verdict="ok"]) {
-  --address-color: var(--mint);
 }
 
 .pilot .first {
@@ -1484,4 +1367,113 @@
 
 .pilot .map[data-basemap="vector"] .leaflet-overlay-pane {
   display: none;
+}
+
+.pilot .map-status {
+  width: min(330px, calc(100% - 2 * var(--gap)));
+  text-wrap: pretty;
+}
+.pilot .map-status span {
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.pilot .map-status i {
+  flex: none;
+}
+.pilot .name-wrap .type-trigger {
+  min-width: 46px;
+  min-height: 44px;
+  margin-right: -11px;
+  color: var(--mint);
+}
+.pilot .type-trigger[data-state="open"] svg {
+  transform: rotate(180deg);
+}
+.fatera-types {
+  background: #142736;
+  border: 1px solid #3c5161;
+  border-radius: 15px;
+  box-shadow: 0 12px 40px #02091188;
+  padding: 5px;
+  width: 210px;
+  max-height: var(--radix-dropdown-menu-content-available-height);
+  overflow-y: auto;
+  z-index: 2000;
+  color: #f4f8fc;
+  font:
+    500 15px -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+}
+.fatera-types [role="menuitem"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+  padding: 0 12px;
+  border-radius: 10px;
+  outline: none;
+}
+.fatera-types [data-highlighted] {
+  background: #23424e;
+}
+.fatera-types svg:first-child {
+  color: #b4cbd9;
+}
+.fatera-types svg:nth-of-type(2) {
+  margin-left: auto;
+  color: #60edc0;
+}
+.pilot .guide {
+  width: 420px;
+}
+.pilot .guide > div {
+  padding: clamp(16px, 5vw, 24px);
+}
+.pilot .guide-top,
+.pilot .guide-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.pilot .guide-top {
+  font-weight: 600;
+}
+.pilot .guide-map {
+  display: block;
+  width: 100%;
+  margin: 16px 0 20px;
+  border-radius: 14px;
+}
+.pilot .guide h2 {
+  margin: 0 0 9px;
+  font-size: 23px;
+}
+.pilot .guide section {
+  min-height: 164px;
+}
+.pilot .guide p,
+.pilot .guide-nav span {
+  color: var(--muted);
+}
+.pilot .guide-nav .primary {
+  width: auto;
+  padding-inline: 21px;
+  margin: 0;
+  min-height: 44px;
+}
+@media (max-width: 860px) {
+  .pilot .map-status {
+    width: min(310px, calc(100% - 2 * var(--gap)));
+  }
+  .pilot .help:not(.leave + .help) {
+    width: auto;
+    font-size: 13px;
+  }
+  .pilot .help:not(.leave + .help) span {
+    display: inline;
+  }
 }

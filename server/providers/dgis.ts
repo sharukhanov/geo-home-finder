@@ -42,9 +42,9 @@ const PT_MODES = [
   "suburban_train",
 ];
 
-// Bias address search toward a city so results aren't scattered nationwide.
-const BIAS_LON = process.env.GEOCODER_BIAS_LON ?? "37.6176";
-const BIAS_LAT = process.env.GEOCODER_BIAS_LAT ?? "55.7558";
+// Restrict searches only for explicitly configured regional deployments.
+const BIAS_LON = process.env.GEOCODER_BIAS_LON;
+const BIAS_LAT = process.env.GEOCODER_BIAS_LAT;
 const BIAS_RADIUS = process.env.GEOCODER_BIAS_RADIUS ?? "40000";
 
 function apiKey(): string | undefined {
@@ -318,8 +318,7 @@ export const dgisProvider: RoutingProvider & GeocodingProvider = {
       await getItems(ITEMS_URL, {
         q: query,
         page_size: String(limit),
-        location: `${BIAS_LON},${BIAS_LAT}`,
-        radius: BIAS_RADIUS,
+        ...(BIAS_LON && BIAS_LAT ? { location: `${BIAS_LON},${BIAS_LAT}`, radius: BIAS_RADIUS } : {}),
         type: "building,street,station,attraction,adm_div.place,adm_div.city,branch",
       }),
     );

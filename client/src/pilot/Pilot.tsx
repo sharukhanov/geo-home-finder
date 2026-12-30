@@ -1,4 +1,4 @@
-import { departureTime, journeyKey, nextServiceDay } from "@shared/journey";
+import { journeyKey, nextServiceDay } from "@shared/journey";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -13,10 +13,8 @@ import {
   ChevronUp,
   CircleHelp,
   Layers,
-  MapPin,
   Pencil,
   Plus,
-  Search,
   X,
 } from "lucide-react";
 import { getUserId } from "@/lib/user-id";
@@ -25,38 +23,25 @@ import { track, trackOnce } from "@/lib/track";
 import { TRANSPORT_CHOICES } from "@/lib/point-types";
 import type { GeocodeResult } from "@/lib/map-utils";
 import type { CalculateResponse } from "@/lib/geo-types";
-import { FeedbackWidget } from "@/components/feedback-widget";
+import Guide from "./Guide";
 import {
-  inZone,
-  routeVerdict,
   sameDestination,
-  type Area,
   containedPoint,
   distanceLabel,
   examples,
   pointColor,
   previewArea,
-  previewMinutes,
   zoneTitle,
   type Point,
-  type Journey,
 } from "./model";
-import { Editor, Limit, SearchBox, useAddress } from "./Controls";
+import { Editor, Limit, SearchBox } from "./Controls";
 import CityMap from "./CityMap";
 
 import "./pilot.css";
 
-type View =
-  | { kind: "start" }
-  | { kind: "add"; draft?: Point }
-  | { kind: "edit"; point: Point }
-  | { kind: "check"; address?: GeocodeResult };
+type View = { kind: "start" } | { kind: "add"; draft?: Point } | { kind: "edit"; point: Point };
 const empty: Point[] = [];
-const cities: Record<string, [number, number]> = {
-  Москва: [55.746, 37.578],
-  Коммунарка: [55.5694, 37.4895],
-  Троицк: [55.4852, 37.3055],
-};
+
 const coords = (p: Point) => ({ displayName: p.address, latitude: p.latitude, longitude: p.longitude });
 const transportIcons: Record<string, typeof Car> = {
   driving: Car,
@@ -98,169 +83,6 @@ async function json<T>(url: string, signal: AbortSignal, body?: object): Promise
   return response.json();
 }
 
-function Check({
-  address,
-  points,
-  approx,
-  restart,
-  area,
-  onConflict,
-  serviceDay,
-}: {
-  address: GeocodeResult;
-  points: Point[];
-  approx: boolean;
-  restart: () => void;
-  area?: Area;
-  onConflict: () => void;
-  serviceDay: string;
-}) {
-  const name = useAddress(address);
-  const signature = journeyKey(points);
-  const client = useQueryClient();
-  const queryKey = ["pilot-check", address, signature, approx, serviceDay];
-  const routes = useQuery<Journey[]>({
-    queryKey,
-    retry: false,
-    gcTime: 0,
-    queryFn: async ({ signal }) => {
-      if (approx) return points.map((p) => ({ pointId: p.id, minutes: previewMinutes(p, address) }));
-      // Only reuse successful rows while this exact address, day and set of journeys is on screen.
-      const previous = client.getQueryData<Journey[]>(queryKey) ?? [];
-      const confirmed = previous.filter((r) => r.minutes !== null);
-      const pendingIds = points.filter((p) => !confirmed.some((r) => r.pointId === p.id)).map((p) => p.id);
-      if (!pendingIds.length) return confirmed;
-      const data = await json<{ results: Journey[]; journeyKey: string; serviceDay: string }>(
-        "/api/check-address",
-        signal,
-        {
-          ...routingBody(points),
-          ...(confirmed.length > 0 && { retryPointIds: pendingIds }),
-          lat: address.latitude,
-          lng: address.longitude,
-          journeyKey: signature,
-          serviceDay,
-        },
-      );
-      if (data.journeyKey !== signature || data.serviceDay !== serviceDay) throw new Changed();
-      track("address_checked", { places: points.length });
-      if (
-        data.results.length !== pendingIds.length ||
-        pendingIds.some((id) => !data.results.some((r) => r.pointId === id))
-      )
-        throw new Changed();
-      return [...confirmed, ...data.results];
-    },
-  });
-  useEffect(() => {
-    if (routes.error instanceof Changed) onConflict();
-  }, [routes.error]);
-  const inside = area && !approx ? inZone(area.optimalArea, address) : undefined;
-  const { rows, known, good, verdict, mismatch } = routeVerdict(points, routes.data, inside);
-  function difference(p: Point, minutes: number | null) {
-    if (minutes === null) return null;
-    const shape = !approx && area?.isochrones.find((item) => item.pointId === p.id)?.geometry;
-    const over = minutes > p.travelTimeMinutes;
-    const exceeds = "Дольше на " + (minutes - p.travelTimeMinutes) + " мин";
-    if (shape && inZone(shape, address) === over) {
-      return (
-        <small>
-          {over ? "Внутри контура · +" + (minutes - p.travelTimeMinutes) + " мин" : "Вне контура · в лимите"}
-        </small>
-      );
-    }
-    return over ? <small>{exceeds}</small> : null;
-  }
-  const title =
-    known === 0
-      ? "Не удалось проверить адрес"
-      : verdict === "over"
-        ? "Превышен лимит времени"
-        : known < points.length
-          ? "Проверена часть маршрутов"
-          : "Все маршруты в пределах лимита";
-  return (
-    <section className="check" data-verdict={routes.isFetching ? "unknown" : verdict}>
-      <h2>Проверка адреса</h2>
-      <p>{name}</p>
-      <div role="status">
-        {routes.isFetching && !known ? (
-          "Проверяем маршруты…"
-        ) : (
-          <>
-            <h3 className={verdict === "ok" ? "mint" : "warn"}>{title}</h3>
-            {known > 0 && (
-              <p className="explain">
-                В пределах лимита {good} из {known} проверенных
-              </p>
-            )}
-            {known < points.length && (
-              <p className="explain">
-                {routes.isFetching
-                  ? "Повторяем проверку недостающих маршрутов…"
-                  : routes.error instanceof TooManyRequests
-                    ? routes.error.message
-                    : routes.data?.some((r) => r.limited)
-                      ? "2ГИС ограничил число запросов. Повторите проверку позже."
-                      : "Нет данных по маршрутам — " + (points.length - known)}
-              </p>
-            )}
-            {mismatch && (
-              <p className="explain">
-                {inside
-                  ? "Адрес внутри прогнозной зоны, но маршрут дольше лимита."
-                  : "Адрес вне прогнозной зоны, но маршруты укладываются в лимиты."}{" "}
-                Граница приблизительная. Для этого адреса ориентируйтесь на время ниже.
-              </p>
-            )}
-            {rows.map(({ p, n }) => (
-              <div key={p.id} className="journey">
-                <div>
-                  <b>{p.name}</b>
-                  {!approx && (
-                    <small>
-                      {p.arrivalHour * 60 < p.travelTimeMinutes ? "Выезд накануне в " : "Выезд в "}
-                      {new Date(
-                        departureTime(serviceDay, p.arrivalHour, p.travelTimeMinutes * 60),
-                      ).toLocaleTimeString("ru-RU", {
-                        timeZone: "Europe/Moscow",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </small>
-                  )}
-                </div>
-                <span className={n === null || n > p.travelTimeMinutes ? "warn" : "mint"}>
-                  {n === null ? "Нет данных" : n + " из " + p.travelTimeMinutes + " мин"}
-                  {difference(p, n)}
-                </span>
-              </div>
-            ))}
-          </>
-        )}
-      </div>
-      <small>
-        {approx
-          ? "Время по прямой без учёта дорог."
-          : "Прибытие " + serviceDay.split("-").reverse().join(".") + ", время московское"}
-      </small>
-      {known < points.length && !routes.isFetching && (
-        <button className="primary" onClick={() => routes.refetch()}>
-          {known ? "Проверить недостающие маршруты" : "Повторить проверку"}
-        </button>
-      )}
-      <button className={known === points.length ? "primary" : "text"} onClick={restart}>
-        Проверить другой адрес
-      </button>
-      {!approx && !!known && !routes.isFetching && (
-        <div className="pilot-feedback">
-          <FeedbackWidget context={{ places: points.length, mode: "address" }} />
-        </div>
-      )}
-    </section>
-  );
-}
-
 export default function Pilot() {
   const userId = getUserId();
   const client = useQueryClient();
@@ -291,11 +113,9 @@ export default function Pilot() {
     setDemo(enabled ? examples : null);
     setExpanded(false);
     setFocusArea(true);
-    setCity("Москва");
     go(origin);
   }
   const [reframe, setReframe] = useState(0);
-  const [city, setCity] = useState("Москва");
   const [view, setView] = useState<View>(origin);
   const [picking, setPicking] = useState(false);
   const [tall, setTall] = useState(false);
@@ -306,7 +126,6 @@ export default function Pilot() {
   const channel = useRef<BroadcastChannel>();
   const [day, setDay] = useState(nextServiceDay);
   const [dup, setDup] = useState<Point>();
-  const [cityBefore, setCityBefore] = useState<string>();
   const [openGroup, setOpenGroup] = useState<Point[]>([]);
   const [editBase, setEditBase] = useState<Point>();
 
@@ -349,7 +168,6 @@ export default function Pilot() {
     if (!demo) void saved.refetch();
   }
   useEffect(() => {
-    if (ready && !points.length && view.kind === "check") go(origin);
     setOpenGroup([]);
   }, [signature]);
   useEffect(() => {
@@ -397,10 +215,8 @@ export default function Pilot() {
     }
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [picking, cityBefore, view]);
+  }, [picking, view]);
   function cancelPicking() {
-    if (cityBefore) setCity(cityBefore);
-    setCityBefore(undefined);
     go(view);
   }
   function edit(point: Point) {
@@ -413,7 +229,6 @@ export default function Pilot() {
     setDup(undefined);
     setOpenGroup([]);
 
-    if (!choose) setCityBefore(undefined);
     setTall(false);
     setView(next);
     setPicking(choose);
@@ -432,8 +247,6 @@ export default function Pilot() {
       });
       return;
     }
-    if (view.kind === "check" || (view.kind === "start" && points.length > 0 && !picking))
-      return go({ kind: "check", address: p });
     const draft = view.kind === "add" ? view.draft : undefined;
     if (!draft) setEditBase(undefined);
     go({
@@ -529,15 +342,14 @@ export default function Pilot() {
     }
   }
   const editing = view.kind === "edit" ? view.point : undefined;
-  const checking = view.kind === "check";
-  const selected = editing ? coords(editing) : checking ? view.address : undefined;
+  const selected = editing ? coords(editing) : undefined;
   const result = area.data;
   const canCompare = points.length > 1 && !!result?.optimalArea;
   const showContours = points.length > 1 && (!canCompare || !focusArea);
   const limiting = approx && canCompare ? containedPoint(points) : undefined;
   useEffect(() => setFocusArea(true), [points.length]);
   const status = missingKey
-    ? "Нужен ключ 2ГИС"
+    ? "Расчёт временно недоступен"
     : area.isError
       ? area.error instanceof TooManyRequests
         ? area.error.message
@@ -559,7 +371,7 @@ export default function Pilot() {
         <span>удобно жить?</span>
       </h1>
       <p>Отметьте важные для вас места и задайте время в пути. Мы покажем оптимальную зону проживания.</p>
-      <SearchBox city={city} label="Адрес первой точки притяжения" onSelect={choose} onMap={placing} />
+      <SearchBox label="Адрес первой точки притяжения" onSelect={choose} onMap={placing} />
       <button className="text example" onClick={() => exampleMode(true)}>
         Посмотреть пример <ArrowUpRight size={17} />
       </button>
@@ -612,7 +424,6 @@ export default function Pilot() {
                 </select>
                 <ChevronDown size={14} />
               </div>
-              {!approx && <span className="arrival-time">к {String(p.arrivalHour).padStart(2, "0")}:00</span>}
               <Limit
                 disabled={busy}
                 minutes={p.travelTimeMinutes}
@@ -646,10 +457,7 @@ export default function Pilot() {
         <Plus size={19} />
         Добавить точку притяжения
       </button>
-      <button className="text" disabled={missingKey} onClick={() => go({ kind: "check" })}>
-        <Search size={17} />
-        Проверить адрес
-      </button>
+
       {!demo &&
         (reset ? (
           <div className="confirm">
@@ -680,25 +488,7 @@ export default function Pilot() {
           </svg>
           Fatera
         </div>
-        <div className="cities">
-          <select
-            disabled={view.kind === "edit" || (view.kind === "check" && !!view.address)}
-            aria-label="Перейти на карте"
-            value={city}
-            onChange={(e) => {
-              if (!initial) {
-                setCityBefore(cityBefore ?? city);
-                go(view, true);
-              }
-              setCity(e.target.value);
-            }}
-          >
-            {Object.keys(cities).map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
-          <ChevronDown size={16} />
-        </div>
+
         <div className="header-actions">
           {demo && (
             <button className="leave" onClick={() => exampleMode(false)}>
@@ -716,16 +506,13 @@ export default function Pilot() {
         points={points}
         area={editing?.id ? undefined : result}
         editingId={editing?.id}
-        checking={checking}
         selected={selected}
-        center={cities[city]}
         picking={picking}
         preview={approx}
         showContours={showContours}
         collapsed={collapsed}
         onPick={choose}
         editing={!!editing || view.kind === "add"}
-        cityJump={!!cityBefore}
         onGroup={setOpenGroup}
         onEdit={edit}
       >
@@ -754,10 +541,17 @@ export default function Pilot() {
                 {result && !result.optimalArea && (
                   <span className="advice">Увеличьте лимит одной из точек на 5–10 минут</span>
                 )}
-                {missingKey && <span>Сохраните DGIS_API_KEY в .env.local</span>}
+                {result?.optimalArea && (
+                  <span>
+                    {points.length === 1
+                      ? `По прогнозу, из зелёной зоны вы доберётесь до точки за ${points[0].travelTimeMinutes} мин или быстрее.`
+                      : "По прогнозу, из зелёной зоны вы успеете ко всем точкам за выбранное время."}
+                  </span>
+                )}
+                {result && showContours && (
+                  <span>Пунктиром показана зона каждой точки в цвете её метки.</span>
+                )}
                 {approx && <span>Оценка по прямой без учёта дорог</span>}
-                {!approx && result && <span>Прогноз 2ГИС на {day.split("-").reverse().join(".")}</span>}
-                {result?.optimalArea && !approx && <span>Проверьте адрес нажатием на карту</span>}
                 {area.isError && (
                   <button className="retry-zone" onClick={() => setRetry((r) => r + 1)}>
                     Повторить расчёт
@@ -766,9 +560,13 @@ export default function Pilot() {
               </div>
             )}
             {view.kind === "start" && canCompare && (
-              <button className="focus-area" aria-pressed={focusArea} onClick={() => setFocusArea((v) => !v)}>
+              <button
+                className="focus-area"
+                aria-pressed={showContours}
+                onClick={() => setFocusArea((v) => !v)}
+              >
                 {showContours ? <Scan size={18} /> : <Layers size={18} />}
-                {showContours ? "Приблизить зону" : "Показать все зоны"}
+                {showContours ? "Скрыть контуры" : "Зоны по точкам"}
               </button>
             )}
             {folded && (
@@ -872,32 +670,13 @@ export default function Pilot() {
                   remove={() => change("delete", view.point)}
                   changeAddress={(draft) => go({ kind: "add", draft })}
                 />
-              ) : view.kind === "check" && view.address ? (
-                <Check
-                  address={view.address}
-                  serviceDay={day}
-                  area={result}
-                  onConflict={refreshChanged}
-                  points={points}
-                  approx={approx}
-                  restart={() => go({ kind: "check" })}
-                />
               ) : (
                 <>
                   <h2>
-                    {checking
-                      ? "Проверить адрес"
-                      : view.kind === "add" && view.draft
-                        ? "Изменить адрес"
-                        : "Добавить точку притяжения"}
+                    {view.kind === "add" && view.draft ? "Изменить адрес" : "Добавить точку притяжения"}
                   </h2>
 
-                  <SearchBox
-                    city={city}
-                    label={checking ? "Адрес жилья" : "Адрес точки притяжения"}
-                    onSelect={choose}
-                    onMap={placing}
-                  />
+                  <SearchBox label="Адрес точки притяжения" onSelect={choose} onMap={placing} />
                 </>
               )}
             </>
@@ -915,40 +694,7 @@ export default function Pilot() {
           )}
         </div>
       </aside>
-      <dialog
-        ref={help}
-        aria-label="Как это работает"
-        onClick={(e) => {
-          if (e.target === help.current) help.current.close();
-        }}
-      >
-        <div>
-          <button className="close" aria-label="Закрыть" onClick={() => help.current?.close()}>
-            <X />
-          </button>
-          <h2>Как это работает</h2>
-          <h3>1. Укажите точки притяжения</h3>
-          <p>
-            Выберите адрес работы, учёбы или другого важного места. Укажите транспорт и время на дорогу от
-            дома.
-          </p>
-          <h3>2. Посмотрите, где искать жильё</h3>
-          <p>
-            Зелёная область — прогноз доступности всех точек. В режиме «Показать все зоны» цвет контура
-            совпадает с номером точки.
-          </p>
-          <h3>3. Проверьте адрес</h3>
-          <p>Нажмите на карту. Даже внутри зоны маршрут от конкретного дома может занять больше времени.</p>
-          <p>
-            {approx
-              ? "Сейчас работает модель по прямой. Пешком — 4,5 км/ч, транспорт — 14,4 км/ч, машина — 21 км/ч. Реальный путь зависит от дорог, пробок и расписаний."
-              : "2ГИС рассчитывает прогноз и маршруты на следующий будний день. Из времени прибытия вычитаем ваш лимит на дорогу. Все часы указаны по Москве."}
-          </p>
-          <button className="primary" onClick={() => help.current?.close()}>
-            Понятно
-          </button>
-        </div>
-      </dialog>
+      <Guide dialog={help} approx={approx} />
     </div>
   );
 }

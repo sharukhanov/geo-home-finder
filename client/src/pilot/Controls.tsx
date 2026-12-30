@@ -3,6 +3,13 @@ import {
   ArrowRight,
   MapPinned,
   ChevronDown,
+  BriefcaseBusiness,
+  GraduationCap,
+  Dumbbell,
+  Palette,
+  Users,
+  ShoppingBag,
+  Check,
   MapPin,
   Search,
   X,
@@ -13,6 +20,7 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
+import * as Menu from "@radix-ui/react-dropdown-menu";
 import { TRANSPORT_CHOICES, POINT_TYPES } from "@/lib/point-types";
 import { reverseGeocode, type GeocodeResult } from "@/lib/map-utils";
 import { relevantPlaces, suggestions, type Point } from "./model";
@@ -21,12 +29,10 @@ export function SearchBox({
   onSelect,
   onMap,
   label,
-  city,
 }: {
   onSelect: (p: GeocodeResult) => void;
   onMap: () => void;
   label: string;
-  city: string;
 }) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
@@ -37,18 +43,7 @@ export function SearchBox({
   const field = useRef<HTMLInputElement>(null);
   const pending = useRef<AbortController>();
   useEffect(() => () => pending.current?.abort(), []);
-  const nearby = text.trim()
-    ? suggestions(text).filter(
-        (p) => city === "Москва" || p.displayName === city || /^-?\d/.test(p.displayName),
-      )
-    : [];
-  useEffect(() => {
-    pending.current?.abort();
-    setResults(undefined);
-    setActive(-1);
-    setBusy(false);
-    setFailed(false);
-  }, [city]);
+  const nearby = text.trim() ? suggestions(text).filter((p) => /^-?\d/.test(p.displayName)) : [];
   const options = results ?? nearby;
   function change(q: string) {
     pending.current?.abort();
@@ -79,7 +74,7 @@ export function SearchBox({
     setFailed(false);
     setOpen(true);
     try {
-      const query = /москв|троицк|коммунарка/i.test(text) ? text : city + ", " + text;
+      const query = text.trim();
       const r = await fetch("/api/geocode/search?submitted=1&q=" + encodeURIComponent(query), {
         signal: ctrl.signal,
       });
@@ -88,7 +83,7 @@ export function SearchBox({
       if (ctrl.signal.aborted) return;
       const seen = new Set<string>();
       setResults(
-        [...relevantPlaces(items, text, city), ...nearby].filter((p) => {
+        [...relevantPlaces(items, text), ...nearby].filter((p) => {
           const key = p.displayName + "|" + p.latitude.toFixed(4) + "|" + p.longitude.toFixed(4);
           if (seen.has(key)) return false;
           seen.add(key);
@@ -118,7 +113,7 @@ export function SearchBox({
           type="text"
           autoComplete="off"
           maxLength={300}
-          placeholder={city === "Москва" ? "Тверская улица, 13" : "Улица и номер дома"}
+          placeholder="Город, улица и номер дома"
           value={text}
           onChange={(e) => change(e.target.value)}
           onFocus={() => setOpen(true)}
@@ -284,7 +279,7 @@ export function Editor({
   const [draft, set] = useState(point);
   const p = { ...draft, latitude: point.latitude, longitude: point.longitude, address: point.address };
   const minutesEdited = useRef(!!point.id);
-  const hourEdited = useRef(!!point.id);
+  const typeIcons = [BriefcaseBusiness, GraduationCap, Dumbbell, Palette, Users, ShoppingBag, MapPin];
   const location = useMemo(
     () => ({ latitude: point.latitude, longitude: point.longitude, displayName: point.address }),
     [point.latitude, point.longitude, point.address],
@@ -316,33 +311,43 @@ export function Editor({
           value={p.name}
           onChange={(e) => set({ ...p, name: e.target.value })}
         />
-        <div className="presets">
-          <ChevronDown size={17} />
-          <select
-            value=""
-            aria-label="Выбрать тип точки"
-            onChange={(e) => {
-              const t = POINT_TYPES.find((t) => t.value === e.target.value);
-              if (t)
-                set({
-                  ...p,
-                  type: t.value,
-                  name: t.value === "fitness" ? "Спортзал" : t.name,
-                  ...(!minutesEdited.current && { travelTimeMinutes: t.defaultMinutes }),
-                  ...(!hourEdited.current && { arrivalHour: t.defaultArrivalHour }),
-                });
-            }}
-          >
-            <option value="" disabled>
-              Тип точки
-            </option>
-            {POINT_TYPES.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.value === "fitness" ? "Спортзал" : t.name}
-              </option>
-            ))}
-          </select>
-        </div>
+        <Menu.Root>
+          <Menu.Trigger className="type-trigger" type="button" aria-label="Выбрать тип точки">
+            <ChevronDown size={18} />
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Content
+              className="fatera-types"
+              align="end"
+              sideOffset={6}
+              collisionPadding={12}
+              aria-label="Тип точки"
+            >
+              {POINT_TYPES.map((t, i) => {
+                const Icon = typeIcons[i] ?? MapPin;
+                const name = t.value === "fitness" ? "Спортзал" : t.name;
+                return (
+                  <Menu.Item
+                    key={t.value}
+                    onSelect={() => {
+                      set({
+                        ...p,
+                        type: t.value,
+                        name,
+                        ...(!minutesEdited.current && { travelTimeMinutes: t.defaultMinutes }),
+                        ...((!p.id || t.value !== p.type) && { arrivalHour: t.defaultArrivalHour }),
+                      });
+                    }}
+                  >
+                    <Icon size={18} />
+                    {name}
+                    {p.type === t.value && <Check size={17} />}
+                  </Menu.Item>
+                );
+              })}
+            </Menu.Content>
+          </Menu.Portal>
+        </Menu.Root>
       </div>
       <h3 id="transport-question">Как вы хотите добираться?</h3>
       <div className="modes" role="group" aria-labelledby="transport-question">
@@ -373,26 +378,7 @@ export function Editor({
           }}
         />
       </div>
-      {approx ? (
-        <p className="explain">Оценка по прямой без учёта дорог</p>
-      ) : (
-        <label className="arrival">
-          Прибытие, МСК
-          <select
-            value={p.arrivalHour}
-            onChange={(e) => {
-              hourEdited.current = true;
-              set({ ...p, arrivalHour: +e.target.value });
-            }}
-          >
-            {Array.from({ length: 24 }, (_, i) => (
-              <option value={i} key={i}>
-                {String(i).padStart(2, "0")}:00
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      {approx && <p className="explain">Оценка по прямой без учёта дорог</p>}
       <button className="primary" disabled={!p.name.trim() || busy}>
         {p.id ? "Сохранить изменения" : "Добавить точку притяжения"}
       </button>

@@ -117,3 +117,12 @@ test("Поиск отбрасывает нерелевантный город и
   assert.deepEqual(relevantPlaces(items, "Центральная 4", "Троицк"), [items[2], items[1]]);
   assert.deepEqual(relevantPlaces(items, "Несуществующаяабвгд 199999", "Москва"), []);
 });
+
+test("Поиск без выбора города сохраняет адреса из разных регионов", () => {
+  const items = ["Казань", "Казань, улица Баумана, 12", "Екатеринбург, улица Баумана, 12"].map(
+    (displayName) => ({ displayName, latitude: 56, longitude: 50 }),
+  );
+  assert.deepEqual(relevantPlaces(items, "Баумана 12"), items.slice(1));
+  assert.deepEqual(relevantPlaces(items.slice(0, 2), "Казань, Баумана 12"), [items[1]]);
+  assert.deepEqual(relevantPlaces(items.slice(0, 1), "Казань"), [items[0]]);
+});
