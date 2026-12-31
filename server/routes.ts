@@ -298,14 +298,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     res.status(204).send();
   });
 
-  app.use("/api", perIpCeiling, generalLimiter);
-  app.use("/api/zones/calculate", expensivePerIpCeiling, expensiveLimiter);
-  app.use("/api/check-address", expensivePerIpCeiling, expensiveLimiter);
-  app.use(["/api/attraction-points", "/api/reset"], requireId);
+  app.use("/api", perIpCeiling);
 
+  // Every new tab reads these public flags without a browser ID. Behind
+  // carrier NAT, that traffic must not consume the shared geocoding budget.
   app.get("/api/pilot/capabilities", (_req, res) => {
     res.json({ routing: routingProvider.isAvailable(), livePilot: livePilot() });
   });
+
+  app.use("/api", generalLimiter);
+  app.use("/api/zones/calculate", expensivePerIpCeiling, expensiveLimiter);
+  app.use("/api/check-address", expensivePerIpCeiling, expensiveLimiter);
+  app.use(["/api/attraction-points", "/api/reset"], requireId);
 
   // Get attraction points for a user
   app.get("/api/attraction-points", async (req, res) => {
