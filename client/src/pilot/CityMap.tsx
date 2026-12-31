@@ -221,12 +221,16 @@ export default function CityMap(props: Props) {
         const narrow = w - right < 570;
         const legend = element.parentElement?.querySelector(".map-status");
         const top = legend
-          ? legend.getBoundingClientRect().bottom - element.getBoundingClientRect().top + 24
+          ? legend.getBoundingClientRect().bottom - element.getBoundingClientRect().top + (narrow ? 10 : 24)
           : 60;
+        // The colour key can use more than half of a short phone's map.
+        // Reserve room below it for the contours and the bottom controls.
+        const bottom = Math.min(narrow ? 68 : 98, h * 0.23);
+        const topLimit = narrow ? Math.max(0, h - bottom - 90) : h * 0.48;
         m.fitBounds(bounds, {
           animate: false,
-          paddingTopLeft: [narrow ? 16 : 56, Math.min(top, h * 0.48)],
-          paddingBottomRight: [right + (narrow ? 20 : 52), Math.min(narrow ? 83 : 98, h * 0.23)],
+          paddingTopLeft: [narrow ? 16 : 56, Math.min(top, topLimit)],
+          paddingBottomRight: [right + (narrow ? 20 : 52), bottom],
           maxZoom: showContours ? 14 : 16,
         });
       }

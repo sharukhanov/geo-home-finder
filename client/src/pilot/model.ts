@@ -87,9 +87,15 @@ const metresPerMinute = (p: Point) =>
 
 export const radiusMeters = (p: Point) => p.travelTimeMinutes * metresPerMinute(p);
 
+// One colour per supported point. The mint fill is reserved for the intersection.
+const pointColors = [
+  "#93baff", "#ffbf78", "#d4adff", "#ff94ab", "#bee67b",
+  "#56deff", "#ffe367", "#ff805b", "#9d94ff", "#fa83e6",
+  "#75e0cc", "#eda975", "#c5e0ff", "#ff647e", "#d6d978",
+  "#60a1f7", "#ffc9da", "#de91ff", "#91ce61", "#f7e5bf",
+];
 export function pointColor(index: number) {
-  const colors = ["#93baff", "#ffbf78", "#d4adff", "#ff94ab", "#bee67b"];
-  return colors[index % colors.length];
+  return pointColors[index % pointColors.length];
 }
 
 // Only the straight-line model uses circles. Never infer containment for road isochrones.

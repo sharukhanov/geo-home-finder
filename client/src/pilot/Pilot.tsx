@@ -10,11 +10,9 @@ import {
   Bus,
   Car,
   Footprints,
-  Scan,
   ChevronDown,
   ChevronUp,
   CircleHelp,
-  Layers,
   Pencil,
   Plus,
   X,
@@ -22,6 +20,7 @@ import {
 import { getUserId } from "@/lib/user-id";
 import { apiRequest } from "@/lib/queryClient";
 import { measure, measured } from "./metrics";
+import { actions } from "@shared/metrics";
 import { TRANSPORT_CHOICES } from "@/lib/point-types";
 import type { GeocodeResult } from "@/lib/map-utils";
 import type { CalculateResponse } from "@/lib/geo-types";
@@ -592,15 +591,30 @@ export default function Pilot() {
                         : "Смените транспорт или уточните адрес."}
                   </span>
                 )}
-                {result?.optimalArea && (
+                {result?.optimalArea && !showContours && (
                   <span>
                     {points.length === 1
                       ? `По прогнозу, из зелёной зоны вы доберётесь до точки за ${points[0].travelTimeMinutes} мин или быстрее.`
                       : "По прогнозу, из зелёной зоны вы успеете ко всем точкам за выбранное время."}
                   </span>
                 )}
-                {result?.optimalArea && showContours && (
-                  <span>Пунктиром показана зона каждой точки в цвете её метки.</span>
+                {result && showContours && (
+                  <section className="zone-key" aria-label="Что означают цвета на карте">
+                    <p>
+                      Цветной пунктир показывает, откуда вы успеете к точке того же цвета.
+                      {result.optimalArea && " Из зелёной зоны — ко всем точкам."}
+                    </p>
+                    <ul aria-label="Время в пути до каждой точки">
+                      {points.map((point, index) => (
+                        <li key={point.id}>
+                          <b style={{ background: pointColor(index) }}>{index + 1}</b>
+                          <strong title={point.name}>{point.name}</strong>
+                          <em aria-hidden="true" style={{ borderColor: pointColor(index) }} />
+                          до {point.travelTimeMinutes} мин
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
                 )}
                 {approx && <span>Оценка по прямой без учёта дорог</span>}
                 {result?.optimalArea && cityMap && (
@@ -633,11 +647,22 @@ export default function Pilot() {
               <button
                 {...measured("zones")}
                 className="focus-area"
-                aria-pressed={showContours}
-                onClick={() => setFocusArea((v) => !v)}
+                aria-expanded={showContours}
+                onClick={() => {
+                  setTall(false);
+                  setFocusArea((v) => !v);
+                }}
               >
-                {showContours ? <Scan size={18} /> : <Layers size={18} />}
-                {showContours ? "Скрыть контуры" : "Зоны по точкам"}
+                {showContours ? (
+                  <X size={18} aria-hidden />
+                ) : (
+                  <svg width="26" height="20" viewBox="0 0 26 20" fill="none" strokeWidth="1.6" aria-hidden>
+                    <circle cx="9" cy="10" r="8" stroke={pointColor(0)} />
+                    <circle cx="17" cy="10" r="8" stroke={pointColor(1)} />
+                    <path d="M13 3.07a8 8 0 0 1 0 13.86 8 8 0 0 1 0-13.86" fill="currentColor" />
+                  </svg>
+                )}
+                {showContours ? "Скрыть границы" : actions.zones}
               </button>
             )}
             {folded && (
