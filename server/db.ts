@@ -8,12 +8,18 @@ import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "@shared/schema";
 
+const url = process.env.DATABASE_URL;
+if (url && Array.from(new URL(url).searchParams.keys()).some(k=>/^ssl/i.test(k))) {
+  throw Error("Set TLS options via PG_CA_PEM instead of URL parameters");
+}
+if (url && process.env.NODE_ENV === "production" && process.env.PGSSL === "disable")
+  throw Error("Production requires PostgreSQL TLS");
+
 export const pool = new Pool({
   connectionTimeoutMillis: 4000,
   statement_timeout: 12000,
   connectionString: process.env.DATABASE_URL,
-  // Managed providers usually require SSL; allow self-signed certs.
-  ssl: process.env.PGSSL === "disable" ? false : { rejectUnauthorized: false },
+  ssl: process.env.PGSSL === "disable" ? false : { rejectUnauthorized:true, ca:process.env.PG_CA_PEM?.replace(/\\n/g,"\n") },
 });
 
 pool.on("error", () => console.error("Database connection interrupted"));

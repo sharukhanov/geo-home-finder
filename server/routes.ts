@@ -1,3 +1,5 @@
+import { getBudget } from "./providers/budget";
+import { mapSession, owner, publicRecord, publicMode } from "./map-session";
 import { getPointType } from "@shared/point-types";
 import type { Express, RequestHandler } from "express";
 import { createServer, type Server } from "http";
@@ -12,7 +14,7 @@ import { renderFeedbackPage } from "./feedback-page";
 import { registerAdmin, adminHeaders, authorize } from "./admin";
 import {normalizeEvent} from "./analytics";
 import { renderDiagPage } from "./diag-page";
-import { browserId, feedbackRequest, insertEventSchema } from "@shared/schema";
+import { feedbackRequest, insertEventSchema } from "@shared/schema";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import type { Request } from "express";
 import { z } from "zod";
@@ -192,8 +194,7 @@ function calculateOptimalLivingAreas(points: any[]) {
 function clientKey(req: Request): string {
   const body = req.body as { userId?: unknown } | undefined;
   const fromBody = typeof body?.userId === "string" ? body.userId : "";
-  const fromQuery = typeof req.query.userId === "string" ? req.query.userId : "";
-  const id = (fromBody || fromQuery).slice(0, 64);
+  const id = (owner(req) || fromBody).slice(0, 64);
   // ipKeyGenerator normalises IPv6 so a client can't cycle through a /64.
   return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip ?? "")}`;
 }
@@ -262,19 +263,9 @@ function livePilot() {
   return process.env.FATERA_LIVE_PILOT === "1" && process.env.NODE_ENV === "development";
 }
 
-const requireId: RequestHandler = (req,res,next) => {
-  const value = ["GET","HEAD","DELETE"].includes(req.method) ? req.query.userId : req.body?.userId;
-  if (!browserId.safeParse(value).success) return res.status(400).json({message:"Неверный идентификатор браузера"});
-  next();
-};
-const requireScenario: RequestHandler = (req,res,next) => {
-  if (req.body?.examplePoints !== undefined && req.body.userId === undefined && livePilot()) return next();
-  return requireId(req,res,next);
-};
-
 async function routingPoints(req: Request) {
   if (req.body.examplePoints === undefined) {
-    return storage.getAttractionPoints(req.body.userId);
+    return storage.getAttractionPoints(owner(req));
   }
   if (!livePilot()) return [];
   const parsed = exampleSchema.safeParse(req.body.examplePoints);
@@ -283,6 +274,9 @@ async function routingPoints(req: Request) {
 
 export async function registerRoutes(app: Express): Promise<Server> {
   registerAdmin(app);
+  app.get("/api/admin/quota",adminHeaders,authorize(),(_req,res)=>{
+    res.json(getBudget().snapshot());
+  });
   // A surge in analytics must not use the budget for map operations.
   const eventWindow = 15 * 60 * 1000;
   const eventIpLimit = rateLimit({ windowMs: eventWindow, limit: 6000, legacyHeaders: false });
@@ -303,20 +297,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Every new tab reads these public flags without a browser ID. Behind
   // carrier NAT, that traffic must not consume the shared geocoding budget.
   app.get("/api/pilot/capabilities", (_req, res) => {
-    res.json({ routing: routingProvider.isAvailable(), livePilot: livePilot() });
+    res.json({ routing: routingProvider.isAvailable(), livePilot: livePilot(), ...(publicMode && {publicMode:true}) });
   });
 
+  app.use("/api", (req,res,next)=>{
+    if (!/^\/(attraction-points|zones|reset|check-address|feedback|geocode)(\/|$)/i.test(req.path)) return next();
+    return mapSession(req,res,next);
+  });
   app.use("/api", generalLimiter);
   app.use("/api/zones/calculate", expensivePerIpCeiling, expensiveLimiter);
   app.use("/api/check-address", expensivePerIpCeiling, expensiveLimiter);
-  app.use(["/api/attraction-points", "/api/reset"], requireId);
 
   // Get attraction points for a user
   app.get("/api/attraction-points", async (req, res) => {
     try {
-      const userId = req.query.userId as string;
+      const userId = owner(req);
       const points = await storage.getAttractionPoints(userId);
-      res.json(points);
+      res.json(points.map(publicRecord));
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch attraction points" });
     }
@@ -325,7 +322,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Create new attraction point
   app.post("/api/attraction-points", async (req, res) => {
     try {
-      const validatedData = insertAttractionPointSchema.parse(req.body);
+      const validatedData = insertAttractionPointSchema.parse({...req.body,userId:owner(req)});
 
       const existing = await storage.getAttractionPoints(validatedData.userId);
       if (existing.length >= MAX_POINTS_PER_USER) {
@@ -335,11 +332,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const point = await storage.createAttractionPoint(validatedData);
-      res.status(201).json(point);
+      res.status(201).json(publicRecord(point));
     } catch (error) {
       if(error instanceof CapacityError) return res.status(503).json({message:"Временно нет места для новых данных"});
       if (error instanceof z.ZodError) {
-        res.status(400).json({ message: "Invalid data", errors: error.errors });
+        res.status(400).json({ message: "Invalid data", errors: error.issues });
       } else {
         res.status(500).json({ message: "Failed to create attraction point" });
       }
@@ -355,13 +352,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Same ownership rule as delete — ids are sequential and guessable.
-      const userId = String(req.body.userId ?? "");
+      const userId = owner(req);
       const existing = await storage.getAttractionPoint(id);
       if (!existing || !userId || existing.userId !== userId) {
         return res.status(404).json({ message: "Attraction point not found" });
       }
 
-      const patchSchema = insertAttractionPointSchema.omit({ userId: true }).partial();
+      const patchSchema = insertAttractionPointSchema.omit({ userId: true }).extend({
+        arrivalHour: insertAttractionPointSchema.shape.arrivalHour.removeDefault(),
+        transport: insertAttractionPointSchema.shape.transport.removeDefault(),
+      }).partial();
       const patch = patchSchema.parse(req.body);
       if (req.body.previous) {
         const previous = patchSchema.parse(req.body.previous);
@@ -376,10 +376,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!updated) {
         return res.status(404).json({ message: "Attraction point not found" });
       }
-      res.json(updated);
+      res.json(publicRecord(updated));
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Invalid data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid data", errors: error.issues });
       }
       console.error("Failed to update attraction point:", error);
       res.status(500).json({ message: "Failed to update attraction point" });
@@ -390,7 +390,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.delete("/api/attraction-points/:id", async (req, res) => {
     try {
       const id = parseInt(req.params.id);
-      const userId = (req.query.userId as string) || "";
+      const userId = owner(req);
 
       // Ids are sequential, so a point may only be touched by its owner.
       // Answer 404 rather than 403 so ids can't be probed for existence.
@@ -409,7 +409,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Reset everything for a user: remove all attraction points and zones
   app.post("/api/reset", async (req, res) => {
     try {
-      const userId = req.body.userId;
+      const userId = owner(req);
       await storage.deleteZonesForUser(userId);
       await storage.deleteAttractionPointsForUser(userId);
       res.status(204).send();
@@ -419,11 +419,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get zones for a user
-  app.get("/api/zones", requireId, async (req, res) => {
+  app.get("/api/zones", async (req, res) => {
     try {
-      const userId = req.query.userId as string;
+      const userId = owner(req);
       const zones = await storage.getZones(userId);
-      res.json(zones);
+      res.json(zones.map(publicRecord));
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch zones" });
     }
@@ -435,9 +435,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // walking), intersected to find where all points are reachable in time.
   // Fallback: the approximate straight-line grid algorithm (also used when no
   // 2GIS key is configured or the service is unavailable).
-  app.post("/api/zones/calculate", requireScenario, async (req, res) => {
+  app.post("/api/zones/calculate", async (req, res) => {
     try {
-      const userId = req.body.userId;
+      const userId = owner(req);
 
       const points = await routingPoints(req);
       const serviceDay = nextServiceDay();
@@ -473,13 +473,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
           failedTransports = Array.from(new Set(result.failures.map((f) => f.transport)));
           console.warn("Isochrone unavailable for", failedTransports);
         } catch (err) {
-          if (livePilot() && err instanceof ProviderLimitError) {
-            return res.status(429).json({ message: "2ГИС ограничил число запросов" });
+          if (err instanceof ProviderLimitError) {
+            return res.set("Retry-After","60").status(429).json({ message: "Лимит расчётов исчерпан. Пример доступен." });
           }
           console.error("Isochrone calculation failed");
         }
       }
 
+      if (!livePilot() && (publicMode || req.body.journeyKey !== undefined || routingProvider.isAvailable())) {
+        return res.set("Retry-After","30").status(503).json({message:"Расчёт недоступен. Повторите позже."});
+      }
       if (livePilot()) {
         return res.status(routingProvider.isAvailable() ? 502 : 503).json({
           message: "Изохроны 2ГИС недоступны", failedTransports,
@@ -502,7 +505,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         newZones.push(zone);
       }
 
-      res.json({ mode: "circle", zones: newZones, failedTransports });
+      res.json({ mode: "circle", zones: newZones.map(publicRecord), failedTransports });
     } catch (error) {
       if(error instanceof CapacityError) return res.status(503).json({message:"Временно нет места для новых данных"});
       res.status(500).json({ message: "Failed to calculate zones" });
@@ -514,7 +517,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Record a thumbs up/down on the current result.
   app.post("/api/feedback", feedbackLimiter, async (req, res) => {
     try {
-      const parsed = feedbackRequest.safeParse(req.body);
+      const parsed = feedbackRequest.safeParse({...req.body,userId:owner(req)});
       if (!parsed.success) return res.status(400).json({message:"Проверьте данные отзыва"});
       const {userId, rating} = parsed.data;
       const context = parsed.data.context ? JSON.stringify(parsed.data.context) : null;
@@ -522,13 +525,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(201).json({ id: saved.id });
     } catch (error) {
       if(error instanceof CapacityError) return res.status(503).json({message:"Временно нет места для новых данных"});
-      console.error("Failed to save feedback:", error);
+      console.error("Failed to save feedback");
       res.status(500).json({ message: "Failed to save feedback" });
     }
   });
 
   // Attach an optional written comment to an existing rating.
-  app.patch("/api/feedback/:id", feedbackLimiter, requireId, async (req, res) => {
+  app.patch("/api/feedback/:id", feedbackLimiter, async (req, res) => {
     try {
       const id = parseInt(req.params.id);
       const comment = typeof req.body.comment === "string" ? req.body.comment.slice(0,2000) : "";
@@ -539,7 +542,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Feedback ids are sequential, so without this anyone could attach a
       // comment to somebody else's rating. 404 rather than 403, so ids can't
       // be probed for existence.
-      const userId = String(req.body.userId ?? "");
+      const userId = owner(req);
       const existing = await storage.getFeedback(id);
       if (!existing || !userId || existing.userId !== userId) {
         return res.status(404).json({ message: "Feedback not found" });
@@ -549,7 +552,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!updated) return res.status(404).json({ message: "Feedback not found" });
       res.status(204).send();
     } catch (error) {
-      console.error("Failed to save comment:", error);
+      console.error("Failed to save comment");
       res.status(500).json({ message: "Failed to save comment" });
     }
   });
@@ -605,7 +608,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Check a specific candidate address: real travel time to each place.
-  app.post("/api/check-address", requireScenario, async (req, res) => {
+  app.post("/api/check-address", async (req, res) => {
     try {
       const { lat, lng } = req.body;
       if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) {
@@ -668,31 +671,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Forward geocoding: search an address string for coordinate candidates
-  app.get("/api/geocode/search", async (req, res) => {
+  app.post("/api/geocode/search", async (req, res) => {
     try {
-      const query = typeof req.query.q === "string" ? req.query.q.slice(0, 500) : "";
+      const query = typeof req.body?.q === "string" ? req.body?.q.slice(0, 500) : "";
       if (!query.trim()) {
         return res.json([]);
       }
-      const results = await searchAddress(query, 5, req.query.submitted === "1");
+      const results = await searchAddress(query, 5, req.body?.submitted === true);
       res.json(results);
     } catch (error) {
+      if(error instanceof ProviderLimitError) return res.set("Retry-After","60").status(429).json({message:"Лимит поиска исчерпан"});
       console.error("Geocode search failed:", error);
       res.status(502).json({ message: "Geocoding service unavailable" });
     }
   });
 
   // Reverse geocoding: turn coordinates into a human-readable address
-  app.get("/api/geocode/reverse", async (req, res) => {
+  app.post("/api/geocode/reverse", async (req, res) => {
     try {
-      const lat = parseFloat(req.query.lat as string);
-      const lng = parseFloat(req.query.lng as string);
+      const lat = parseFloat(req.body?.lat as string);
+      const lng = parseFloat(req.body?.lng as string);
       if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) {
         return res.status(400).json({ message: "Invalid coordinates" });
       }
       const result = await reverseGeocode(lat, lng);
       res.json(result);
     } catch (error) {
+      if(error instanceof ProviderLimitError) return res.set("Retry-After","60").status(429).json({message:"Лимит поиска исчерпан"});
       console.error("Reverse geocode failed:", error);
       res.status(502).json({ message: "Geocoding service unavailable" });
     }

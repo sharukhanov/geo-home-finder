@@ -13,6 +13,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 
 const base = "http://127.0.0.1:5197";
 const demoKey = "fixture-only-provider-key-never-used";
+let savedCookie;
 const admin = "fixture-only-admin-token-never-used";
 
 async function simulatedServer() {
@@ -71,6 +72,12 @@ async function start(dir) {
       PORT: "5197",
       HOST: "127.0.0.1",
       DATA_DIR: dir,
+      PRIVACY_OPERATOR: "Test",
+      PRIVACY_CONTACT: "test@example.invalid",
+      TRUST_PROXY_HOPS: "1",
+      MAP_SESSION_SECRET: "fixture-session-only-not-a-real-secret",
+      DGIS_LIMIT_ISOCHRONE: "1000",
+      DGIS_LIMIT_TOTAL: "2000",
       ADMIN_TOKEN: admin,
       DGIS_API_KEY: demoKey,
     },
@@ -113,15 +120,15 @@ async function batch(label, count, concurrency, journey, expectedLimit = 0) {
     limited = 0,
     failures = 0;
   const start = performance.now();
-  async function request(path, data, status = 200, pointsExpected) {
+  async function request(path, data, status = 200, pointsExpected, jar = {}) {
     const t = performance.now();
     const res = await fetch(base + path, {
       redirect: "error",
       signal: AbortSignal.timeout(15000),
-      ...(data
-        ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }
-        : {}),
+      headers: { "Content-Type": "application/json", "X-Forwarded-Proto": "https", cookie: jar.cookie || "" },
+      ...(data ? { method: "POST", body: JSON.stringify(data) } : {}),
     });
+    if (res.headers.has("set-cookie")) jar.cookie = res.headers.get("set-cookie").split(";")[0];
     const text = await res.text();
     const ms = performance.now() - t;
     statuses[res.status] = (statuses[res.status] ?? 0) + 1;
@@ -139,10 +146,14 @@ async function batch(label, count, concurrency, journey, expectedLimit = 0) {
       assert.equal(result.isochrones.length, pointsExpected);
       assert.equal(result.districts.length, 1);
     }
-    if (path.startsWith("/api/attraction-points?")) assert.deepEqual(JSON.parse(text), []);
+    if (path === "/api/attraction-points" && !data) {
+      assert.deepEqual(JSON.parse(text), []);
+      for (const flag of ["HttpOnly", "Secure", "SameSite=Strict", "__Host-fatera_map="])
+        assert.ok(res.headers.get("set-cookie").includes(flag));
+    }
   }
   async function visit(i) {
-    const userId = randomUUID(),
+    const jar = {},
       visitor = randomUUID();
     const event = (name, target) =>
       request(
@@ -153,15 +164,15 @@ async function batch(label, count, concurrency, journey, expectedLimit = 0) {
     await request("/?utm_source=threads");
     await Promise.all([
       request("/api/pilot/capabilities"),
-      request("/api/attraction-points?userId=" + userId),
+      request("/api/attraction-points", undefined, 200, undefined, jar),
       event("open"),
     ]);
     if (!journey) return;
+    savedCookie ??= jar.cookie;
     for (const n of [1, 2]) {
       await request(
         "/api/attraction-points",
         {
-          userId,
           name: "Точка " + n,
           address: "Тест",
           type: "work",
@@ -172,9 +183,11 @@ async function batch(label, count, concurrency, journey, expectedLimit = 0) {
           arrivalHour: 9,
         },
         201,
+        undefined,
+        jar,
       );
       await event("place_added");
-      await request("/api/zones/calculate", { userId }, 200, n);
+      await request("/api/zones/calculate", {}, 200, n, jar);
     }
   }
   await Promise.all(
@@ -265,7 +278,7 @@ async function main() {
     const fixture = await start(dir);
     try {
       const headers = { "X-Forwarded-Proto": "https" };
-      for (const path of ["/api/stats", "/api/feedback", "/api/diag"]) {
+      for (const path of ["/api/stats", "/api/feedback", "/api/diag", "/api/admin/quota"]) {
         const res = await fetch(base + path, { headers });
         assert.equal(res.status, 404);
         assert.match(res.headers.get("cache-control"), /no-store/);
@@ -294,6 +307,10 @@ async function main() {
     const again = await start(dir);
     try {
       const headers = { "X-Forwarded-Proto": "https", Authorization: "Bearer " + admin };
+      const quota = await (await fetch(base + "/api/admin/quota", { headers })).json();
+      assert.equal(quota.find((x) => x.name === "isochrone").used, 600);
+      assert.equal(quota.find((x) => x.name === "places").used, 400);
+      assert.equal(quota.find((x) => x.name === "total").used, 1000);
       const response = await fetch(base + "/api/stats?format=json&source=threads", { headers });
       const report = await response.json();
       assert.equal(report.visitors, 1310);
@@ -302,8 +319,8 @@ async function main() {
       const recalc = async () => {
         const res = await fetch(base + "/api/zones/calculate", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: state.points[0].userId }),
+          headers: { "Content-Type": "application/json", "X-Forwarded-Proto": "https", cookie: savedCookie },
+          body: "{}",
           signal: AbortSignal.timeout(15000),
         });
         const data = await res.json();
@@ -312,6 +329,7 @@ async function main() {
       await again.counters("outage");
       const offline = await recalc();
       console.log("Simulated outage", offline);
+      assert.equal(offline.status, 503);
       assert.equal(offline.optimal, false);
       await again.counters("recover");
       const restored = await recalc();

@@ -132,7 +132,7 @@
   position: absolute;
 }
 .pilot .map .leaflet-tile-container {
-  filter: url(#night);
+  filter: invert(1) hue-rotate(174deg) saturate(0.58) brightness(1.3) contrast(0.82);
 }
 .pilot .map .leaflet-tile {
   filter: none;
@@ -287,6 +287,7 @@
 }
 .pilot .tile-error {
   top: 40%;
+  pointer-events: none;
 }
 
 /* One floating editing surface */
@@ -1318,9 +1319,6 @@
 .pilot .map .leaflet-bottom.leaflet-right {
   right: var(--credits-right);
 }
-.pilot .map[data-credits="closed"] .leaflet-control-attribution {
-  display: none;
-}
 .pilot .city .map[data-credits="fixed"] .leaflet-control-attribution {
   margin-bottom: 0;
   padding: 1px 5px;
@@ -1330,26 +1328,12 @@
 .pilot .city:has([data-credits="fixed"]) .focus-area {
   bottom: 23px;
 }
-.pilot .credits-toggle {
-  position: absolute;
-  bottom: 15px;
-  right: var(--credits-right);
-  min-height: 38px;
-  width: 38px;
-  border-radius: 12px;
-  color: #d5e6f3;
-  background: var(--ink);
-  box-shadow: var(--shade);
-}
 @media (max-width: 860px) {
   .pilot .city {
     --credits-right: var(--gap);
   }
-  .pilot .city .credits-toggle {
-    bottom: 16px;
-  }
   .pilot .city .focus-area {
-    right: calc(var(--gap) + 48px);
+    right: var(--gap);
     bottom: 16px;
   }
   .pilot .city .show-panel {
@@ -1358,9 +1342,6 @@
   .pilot .city .map .leaflet-control-attribution {
     margin-bottom: 62px;
     font-size: 12px;
-  }
-  .pilot.collapsed .city .map[data-basemap="vector"] .leaflet-control-attribution {
-    margin-bottom: 130px;
   }
 }
 .pilot .map .leaflet-control-attribution a:hover {
@@ -1570,7 +1551,7 @@
   font-size: 23px;
 }
 .pilot .guide section {
-  min-height: 164px;
+  margin-bottom: 20px;
 }
 .pilot .guide p,
 .pilot .guide-nav span {
@@ -1905,5 +1886,280 @@
     font-size: 12px;
     padding: 5px 6px;
     gap: 4px;
+  }
+}
+
+/* Anchor to the visual viewport while Safari pans the page for the keyboard. */
+html:has(.pilot),
+body:has(.pilot) {
+  background: #0e1e2b;
+}
+#root:has(.pilot) {
+  position: fixed;
+  inset: var(--app-top, 0) 0 auto;
+  height: var(--app-h, 100dvh);
+}
+.pilot aside {
+  overscroll-behavior: contain;
+}
+.pilot .privacy-link {
+  display: block;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 8px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.pilot .stats-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  margin-bottom: 16px;
+}
+.pilot .stats-choice input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: var(--mint);
+}
+.pilot .guide-top:focus {
+  outline: none;
+}
+.pilot .guide .close {
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+}
+.pilot .location small {
+  font-size: 13px;
+  color: var(--muted);
+}
+.pilot .city .map[data-credits="fixed"] .leaflet-control-attribution {
+  padding: 2px 6px 5px;
+  line-height: 1.2;
+  background: #0b1c2ceb;
+  color: #e4edf4;
+}
+@media (max-width: 860px) {
+  .pilot {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+  .pilot .guide {
+    max-height: calc(var(--app-h, 100dvh) - 30px);
+    overscroll-behavior: contain;
+  }
+  .pilot .guide-map {
+    margin-block: 8px 14px;
+    max-height: 24dvh;
+  }
+  .pilot .guide > div {
+    padding: 12px 18px;
+  }
+  .pilot .guide h2 {
+    font-size: 21px;
+  }
+  .pilot .guide p {
+    font-size: 15px;
+  }
+  .pilot .guide .privacy-link {
+    margin-top: 4px;
+  }
+  .pilot .inner:has(.editor) {
+    padding: 22px 16px 0;
+  }
+  .pilot .editor h2 {
+    font-size: 20px;
+    margin: 4px 0 10px;
+  }
+  .pilot .editor h3,
+  .pilot .editor .time {
+    margin-top: 10px;
+  }
+  .pilot .editor .location {
+    padding: 8px 12px;
+    margin-bottom: 10px;
+  }
+  .pilot .editor label,
+  .pilot .editor h3 {
+    font-size: 15px;
+    margin-bottom: 5px;
+  }
+  .pilot input:not([type="range"]) {
+    font-size: 16px;
+  }
+  .pilot .editor .explain {
+    font-size: 13px;
+    margin: 2px 0;
+  }
+  .pilot .editor .save-place {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding: 8px 0 max(12px, env(safe-area-inset-bottom));
+    background: var(--ink);
+  }
+  .pilot .editor .save-place .primary {
+    margin: 0;
+    min-height: 46px;
+  }
+  .pilot .editor .danger {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .pilot aside:has(.editor) {
+    scroll-padding-bottom: 84px;
+  }
+  html[data-keyboard] .pilot aside:has(input:focus) {
+    max-height: calc(var(--app-h, 100dvh) - env(safe-area-inset-top) - 55px);
+  }
+  html[data-keyboard] .pilot .editor .save-place {
+    position: static;
+  }
+  .pilot .city .map-status {
+    top: 9px;
+    left: 10px;
+    padding: 9px 12px;
+    width: min(340px, calc(100% - 20px));
+  }
+  .pilot .city .map-status div {
+    font-size: 14px;
+  }
+  .pilot .city .map-status span,
+  .pilot .city .zone-key p {
+    font-size: 12px;
+    line-height: 1.3;
+    margin-top: 4px;
+  }
+  .pilot .city .zone-key {
+    margin-top: 4px;
+  }
+  /* The drawer already lists the same coloured numbers, names and times. */
+  .pilot:not(.collapsed) .zone-key ul {
+    display: none;
+  }
+  .pilot .city .map-status .poi-launch {
+    min-height: 40px;
+    margin-top: 7px;
+  }
+  .pilot .city:has([data-credits="fixed"]) .focus-area {
+    bottom: 26px;
+    right: 12px;
+  }
+  .pilot .city .map .leaflet-control-zoom {
+    margin-bottom: 24px;
+  }
+  .pilot .city .map .leaflet-bottom.leaflet-right {
+    right: 6px;
+  }
+  .pilot .city .map[data-credits="fixed"] .leaflet-control-attribution {
+    max-width: calc(100vw - 22px);
+  }
+  .pilot:has(.focus-area) aside[data-tall="false"] {
+    max-height: clamp(112px, calc(var(--app-h, 100dvh) - 425px), 36dvh);
+  }
+  .pilot .first .privacy-link {
+    padding-block: 4px;
+  }
+}
+
+@media (max-width: 860px) {
+  .pilot .inner:has(.editor) {
+    position: relative;
+  }
+  .pilot .inner:has(.editor) .back {
+    position: absolute;
+    top: 24px;
+    margin: 0;
+    left: 9px;
+    font-size: 0;
+    gap: 0;
+    width: 42px;
+    min-height: 40px;
+  }
+  .pilot .inner .editor h2 {
+    margin: 0 0 6px 38px;
+    min-height: 42px;
+    display: flex;
+    align-items: center;
+    font-size: 18px;
+  }
+  .pilot .editor .location span {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pilot .editor .location span small {
+    display: inline;
+    margin-left: 6px;
+  }
+  .pilot .editor .location {
+    padding-block: 4px;
+    min-height: 40px;
+  }
+  .pilot .editor .modes button {
+    min-height: 53px;
+    gap: 3px;
+  }
+  .pilot .editor .time label {
+    margin-bottom: 0;
+  }
+  .pilot .editor .time .limit {
+    margin-top: 0;
+  }
+  .pilot .editor .explain {
+    line-height: 1.2;
+  }
+  .pilot aside:has(.editor) {
+    max-height: calc(var(--app-h, 100dvh) * 0.8);
+  }
+  .pilot .tile-error {
+    top: auto;
+    bottom: 26px;
+    left: 62px;
+    padding: 4px 8px;
+    max-width: calc(100% - 76px);
+    font-size: 12px;
+  }
+  .pilot .city:has(.map-status) .tile-error {
+    top: auto;
+    bottom: 72px;
+  }
+}
+@media (max-width: 365px) {
+  .pilot .inner .editor h2 {
+    font-size: 16px;
+  }
+  .pilot .editor .time label {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 860px) and (max-height: 620px) {
+  .pilot aside:has(.editor) {
+    max-height: calc(var(--app-h, 100dvh) - 124px);
+  }
+  .pilot .editor .modes button {
+    font-size: 12px;
+    min-height: 46px;
+    gap: 0;
+  }
+  .pilot .inner .editor h2 {
+    min-height: 36px;
+    margin-bottom: 2px;
+  }
+  .pilot .editor .location {
+    margin-bottom: 5px;
+  }
+  .pilot .editor h3,
+  .pilot .editor .time {
+    margin-top: 5px;
+  }
+  .pilot .editor .name-wrap {
+    min-height: 40px;
+  }
+  .pilot .editor .save-place {
+    padding-block: 4px max(6px, env(safe-area-inset-bottom));
   }
 }

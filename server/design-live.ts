@@ -28,6 +28,15 @@ try {
   console.warn("Local administration disabled");
 }
 
+// Keep the signed local map usable after restarting the development server.
+const mapKeyFile = ".env.map.local";
+try {
+  writeFileSync(mapKeyFile, randomBytes(32).toString("base64url"), { mode: 0o600, flag: "wx" });
+} catch (e) {
+  if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+}
+process.env.MAP_SESSION_SECRET = readFileSync(mapKeyFile, "utf8").trim();
+
 function refreshKey() {
   let key = "";
   try {

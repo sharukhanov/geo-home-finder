@@ -1,10 +1,4 @@
-// Anonymous per-device identity.
-//
-// Until real accounts exist, each browser gets its own random id stored in
-// localStorage. This keeps every visitor's points and zones separate without
-// requiring a login. If localStorage is unavailable we fall back to a shared
-// id so the app still works (just without separation).
-
+// Local query keys and tab notifications only. The server authenticates via HttpOnly cookie.
 const STORAGE_KEY = "fatera-user-id";
 
 function generateId(): string {

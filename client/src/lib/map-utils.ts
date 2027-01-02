@@ -43,7 +43,7 @@ export async function searchAddress(query: string): Promise<GeocodeResult[]> {
     }
   }
 
-  const response = await fetch(`/api/geocode/search?q=${encodeURIComponent(trimmed)}`);
+  const response = await fetch("/api/geocode/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({q:trimmed})});
   if (!response.ok) return [];
   return response.json();
 }
@@ -60,7 +60,7 @@ export async function geocodeAddress(address: string): Promise<Coordinates | nul
 export async function reverseGeocode(coordinates: Coordinates): Promise<string> {
   try {
     const response = await fetch(
-      `/api/geocode/reverse?lat=${coordinates.lat}&lng=${coordinates.lng}`,
+      "/api/geocode/reverse",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(coordinates)},
     );
     if (response.ok) {
       const result = (await response.json()) as GeocodeResult | null;

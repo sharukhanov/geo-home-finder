@@ -1,3 +1,4 @@
+import { getBudget } from "./providers/budget";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Express, Request, RequestHandler } from "express";
 import rateLimit from "express-rate-limit";
@@ -122,7 +123,12 @@ export function registerAdmin(app: Express) {
       if (result) {
         const { data, stale } = result;
         if (req.query.format === "json") res.json({ ...data, stale, storage: storage.status() });
-        else res.type("html").send(renderStatsPage(data, stale, storage.status()));
+        else {
+          let quota;
+          try { if (process.env.DGIS_API_KEY) quota = getBudget().snapshot(); }
+          catch { console.warn("Quota snapshot unavailable"); }
+          res.type("html").send(renderStatsPage(data, stale, storage.status(),quota));
+        }
         return;
       }
     } catch {

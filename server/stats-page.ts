@@ -45,7 +45,7 @@ export function renderLogin(error: boolean) {
   );
 }
 
-export function renderStatsPage(r: Report, stale: boolean, status: string) {
+export function renderStatsPage(r: Report, stale: boolean, status: string, quota?:{name:string,used:number,limit:number}[]) {
   const url = (days: number, threads: boolean) =>
     "/admin?days=" + days + (threads ? "&amp;source=threads" : "");
   const tab = (label: string, days: number, threads: boolean) =>
@@ -67,6 +67,9 @@ export function renderStatsPage(r: Report, stale: boolean, status: string) {
     `<main>
  <header><b>Fatera <i>Аналитика</i></b><a href="/api/feedback">Отзывы</a><form method="post" action="/admin/logout"><button>Выйти</button></form></header>
  <h1>Обзор пилота</h1>
+ <p>Посещения и конверсия учитывают только тех, кто разрешил статистику в справке.</p>
+ ${quota ? `<section><h2>Запросы к 2ГИС</h2><p>За весь период лимита этой копии. Расход ключа в других сервисах сюда не входит.</p>
+ ${quota.map(q=>`<div class="line"><span>${escape(q.name)}</span><b>${q.used} из ${q.limit}</b></div>`).join("")}</section>` : ""}
  <nav><div>${[1, 7, 30, 90].map((d) => tab(d === 1 ? "Сегодня" : d + " дней", d, r.threads)).join("")}</div><div>${tab("Все источники", r.days, false)}${tab("Threads", r.days, true)}</div></nav>
  <p class="${stale || status.includes(".") ? "warn" : ""}">${stale ? "Сбой обновления. Показана сохранённая сводка. " : ""}Данные на ${new Date(r.asOf).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })} МСК. ${escape(status)}. <a href="${url(r.days, r.threads)}">Обновить</a></p>
  ${r.truncated ? '<p class="warn">Часть истории за пределами лимита. Дата первого входа и возвраты могут быть неточными.</p>' : ""}

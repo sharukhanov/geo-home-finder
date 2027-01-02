@@ -1,3 +1,4 @@
+import { guardedFetch } from "./budget";
 // 2GIS implementation of the routing and geocoding contracts.
 //
 // Everything specific to 2GIS — endpoints, request shapes, WKT parsing, the
@@ -84,6 +85,7 @@ async function waitForSlot() {
   if (process.env.FATERA_LIVE_PILOT !== "1") return;
   const now = Date.now();
   const slot = Math.max(now, nextSlot);
+  if (slot-now > 6000) throw new ProviderLimitError();
   nextSlot = slot + 280;
   if (slot > now) await new Promise(resolve => setTimeout(resolve,slot-now));
 }
@@ -100,12 +102,12 @@ async function postJsonDetailed(
   await waitForSlot();
   let response: Response;
   try {
-    const send = () => fetch(`${url}?key=${encodeURIComponent(key)}`, {
+    const send = () => guardedFetch(url===ISOCHRONE_URL?"isochrone":"routing",()=>fetch(`${url}?key=${encodeURIComponent(key)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+      signal: AbortSignal.timeout(timeoutMs), redirect:"error",
+    }));
     response = await send();
     if (response.status === 429 && process.env.FATERA_LIVE_PILOT === "1") {
       const after = Number(response.headers.get("retry-after") || 1);
@@ -117,8 +119,9 @@ async function postJsonDetailed(
       }
     }
   } catch (err) {
+    if(err instanceof ProviderLimitError) throw err;
     const timedOut = err instanceof Error && err.name === "TimeoutError";
-    const message = err instanceof Error ? err.message : String(err);
+    const message = "Ошибка соединения";
     // Name the deadline in the message: "it timed out" is only actionable if
     // you know what it timed out against.
     console.error(
@@ -173,7 +176,8 @@ async function getItems(
     url.searchParams.set(k, v);
   }
 
-  const response = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  const response = await guardedFetch(baseUrl===GEOCODE_URL?"geocoder":"places",()=>fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),redirect:"error" }));
+  if(response.status===429) throw new ProviderLimitError();
   if (!response.ok) {
     // 404 simply means "nothing found" for these endpoints.
     if (response.status !== 404) {

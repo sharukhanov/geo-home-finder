@@ -1,3 +1,4 @@
+import { publicMode } from "./map-session";
 // Picks the storage backend, in order of how well it keeps data:
 //
 //   1. PostgreSQL, when DATABASE_URL is set — the real thing.
@@ -16,8 +17,13 @@ function pick(): IStorage {
   if (process.env.DATABASE_URL) return new DbStorage();
 
   const file = resolveDataFile();
-  if (file) return new FileStorage(file);
+  if(file) {
+    const store = new FileStorage(file);
+    if(publicMode && !store.readable) throw Error("Storage unreadable");
+    return store;
+  }
 
+  if(publicMode) throw Error("Persistent storage required");
   // Silently serving from memory looks fine until a restart wipes everyone's
   // places, so say it loudly rather than in passing.
   console.warn(

@@ -20,11 +20,10 @@ import {
   reverseGeocode,
   type GeocodeResult,
 } from "@/lib/map-utils";
-import { getUserId } from "@/lib/user-id";
 import { track } from "@/lib/track";
 import { POINT_TYPES, getPointType, TRANSPORT_CHOICES } from "@/lib/point-types";
 
-const formSchema = insertAttractionPointSchema.extend({
+const formSchema = insertAttractionPointSchema.omit({userId:true}).extend({
   address: z.string().trim().min(1, "Введите адрес или выберите точку на карте").max(500, "Сократите адрес до 500 символов"),
   type: z.enum(["work", "study", "fitness", "hobby", "family", "shopping", "other"]),
   travelTimeMinutes: z.number().min(10).max(60),
@@ -77,7 +76,6 @@ export function AttractionPointForm({ selectedPoint, onClearSelectedPoint, onPoi
   const form = useForm<FormData>({
     resolver: zodResolver(formSchema),
     defaultValues: {
-      userId: getUserId(),
       type: DEFAULT_TYPE,
       // There is no name field in the UI — the name is the type's label. It is
       // kept in sync here rather than filled in at submit time, because an

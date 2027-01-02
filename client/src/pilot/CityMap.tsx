@@ -1,5 +1,5 @@
 import { addVector, drawZones } from "./basemap";
-import { Info, X } from "lucide-react";
+
 import L from "leaflet";
 import { useEffect, useRef, useState } from "react";
 import type { GeocodeResult } from "@/lib/map-utils";
@@ -44,12 +44,6 @@ export default function CityMap(props: Props) {
   callbacks.current = props;
   const [vector, setVector] = useState<import("maplibre-gl").Map>();
   const wasEditing = useRef(false);
-  const [credits, setCredits] = useState<"auto" | "open" | "closed">("auto");
-  useEffect(() => {
-    if (!vector || credits !== "auto") return;
-    const id = setTimeout(() => setCredits("closed"), 5500);
-    return () => clearTimeout(id);
-  }, [credits, vector]);
   const [unavailable, setUnavailable] = useState(false);
   const { points, area, selected, preview, showContours, collapsed } = props;
   useEffect(() => {
@@ -61,12 +55,6 @@ export default function CityMap(props: Props) {
     }).setView([55.746, 37.578], 12));
     props.onReady(m);
     m.attributionControl.setPrefix(false);
-    const attribution = m.attributionControl.getContainer();
-    if (attribution) {
-      attribution.id = "map-credits";
-      attribution.addEventListener("focusin", () => setCredits("open"));
-      attribution.addEventListener("mouseenter", () => setCredits("open"));
-    }
     L.control.zoom({ position: "bottomleft", zoomInTitle: "Приблизить", zoomOutTitle: "Отдалить" }).addTo(m);
     const tiles = L.tileLayer(
       import.meta.env.VITE_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
@@ -262,39 +250,15 @@ export default function CityMap(props: Props) {
   ]);
   return (
     <div className={"city" + (props.picking ? " picking" : "")}>
-      <svg aria-hidden className="map-filter" width="0" height="0">
-        <filter id="night" colorInterpolationFilters="sRGB">
-          <feColorMatrix
-            type="matrix"
-            values="-.38 -.35 -.19 0 .966  -.64 -.28 -.12 0 1.122  -1.02 -.16 .09 0 1.214  0 0 0 1 0"
-          />
-          <feComponentTransfer>
-            <feFuncR type="table" tableValues="0.03 0.10 0.14 0.21 0.38 0.67 0.84 0.95 1" />
-            <feFuncG type="table" tableValues="0.07 0.14 0.21 0.30 0.49 0.74 0.9 0.98 1" />
-            <feFuncB type="table" tableValues="0.1 0.19 0.28 0.38 0.56 0.79 0.94 1 1" />
-          </feComponentTransfer>
-        </filter>
-      </svg>
       <div
         className="map"
-        data-credits={vector ? credits : "fixed"}
+        data-credits="fixed"
         data-basemap={vector ? "vector" : "raster"}
         ref={container}
         aria-label="Карта. Выберите точку или воспользуйтесь поиском"
       />
       {unavailable && !vector && (
         <span className="tile-error">Не удалось загрузить карту. Проверьте подключение.</span>
-      )}
-      {vector && (
-        <button
-          className="credits-toggle"
-          aria-label={credits === "closed" ? "Источники карты" : "Скрыть источники карты"}
-          aria-expanded={credits !== "closed"}
-          aria-controls="map-credits"
-          onClick={() => setCredits(credits === "closed" ? "open" : "closed")}
-        >
-          {credits === "closed" ? <Info size={18} /> : <X size={16} />}
-        </button>
       )}
       {props.children}
     </div>

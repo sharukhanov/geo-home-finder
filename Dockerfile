@@ -5,7 +5,7 @@
 # does) makes that subdirectory the build context — from deploy/ the sources
 # would not be visible at all.
 
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 
 # Install with the lockfile first so the dependency layer is cached.
@@ -22,7 +22,7 @@ RUN npm run build && test -f dist/index.js && test -f dist/public/index.html
 # Drop the build-only dependencies from the layer we ship.
 RUN npm prune --omit=dev
 
-FROM node:20-alpine
+FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 

@@ -11,11 +11,29 @@ export function trackAppHeight() {
   const vv = window.visualViewport;
 
   const apply = () => {
+    if (vv && vv.scale > 1.01) return; // respect pinch-to-zoom
     const h = vv?.height ?? window.innerHeight;
+    const root = document.documentElement;
+    root.style.setProperty("--app-top", Math.max(0, vv?.offsetTop ?? 0) + "px");
+    const keyboard = document.activeElement instanceof HTMLInputElement && h < window.innerHeight - 100;
+    root.toggleAttribute("data-keyboard", keyboard);
+    if (keyboard)
+      requestAnimationFrame(() => {
+        const input = document.activeElement;
+        const panel = input?.closest("aside");
+        if (!input || !panel) return;
+        const field = input.getBoundingClientRect(),
+          box = panel.getBoundingClientRect();
+        if (field.top < box.top + 10) panel.scrollTop += field.top - box.top - 10;
+        else if (field.bottom > box.bottom - 12) panel.scrollTop += field.bottom - box.bottom + 12;
+      });
     document.documentElement.style.setProperty("--app-h", `${Math.round(h)}px`);
   };
 
   apply();
+  document.addEventListener("focusin", apply);
+  document.addEventListener("focusout", () => requestAnimationFrame(apply));
+  window.addEventListener("pageshow", apply);
   vv?.addEventListener("resize", apply);
   vv?.addEventListener("scroll", apply);
   window.addEventListener("resize", apply);

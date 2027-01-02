@@ -3,14 +3,17 @@ import { registerRoutes } from "./routes";
 import { serveStatic, log } from "./static";
 import { ensureSchema } from "./db";
 
-import { flushStorage } from "./storage-instance";
+import { getBudget } from "./providers/budget";
+import { publicMode } from "./map-session";
+import { privacyPage } from "./privacy";
+import { flushStorage,storage } from "./storage-instance";
 
 const app = express();
 app.disable("x-powered-by");
 // Railway terminates TLS in front of us, so the client IP arrives in
 // X-Forwarded-For. Without this every visitor looks like the proxy and would
 // share a single rate-limit bucket.
-app.set("trust proxy", 1);
+app.set("trust proxy", process.env.TRUST_PROXY_HOPS === "1" ? 1 : false);
 app.use(express.json({ limit: "100kb" }));
 app.use(express.urlencoded({ extended: false }));
 
@@ -62,7 +65,7 @@ app.use((req, res, next) => {
       await ensureSchema();
       log("database schema ready");
     } catch (err) {
-      console.error("!!! DATABASE SCHEMA INIT FAILED — the app is running but every save will fail:", err);
+      throw Error("Database schema init failed");
     }
   } else if (process.env.DATA_DIR) {
     // No database, but the host gave us a folder that survives restarts, so the
@@ -71,6 +74,11 @@ app.use((req, res, next) => {
   }
   // With neither, storage-instance.ts already warned about memory-only mode.
 
+  if(publicMode && !process.env.PRIVACY_OPERATOR?.trim()) throw Error("Configure PRIVACY_OPERATOR");
+  if(process.env.DGIS_API_KEY) getBudget();
+  await storage.purgeExpired();
+  setInterval(()=>void storage.purgeExpired().catch(()=>console.error("Retention sweep failed")),3600000).unref();
+  app.get("/privacy",(_req,res)=>res.type("html").send(privacyPage()));
   const server = await registerRoutes(app);
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {

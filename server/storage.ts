@@ -1,4 +1,4 @@
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, lt, inArray, or } from "drizzle-orm";
 import {
   attractionPoints,
   zones,
@@ -19,6 +19,7 @@ export class CapacityError extends Error {}
 export const MAX_EVENTS = 100_000;
 
 export interface IStorage {
+  purgeExpired(now?: number): Promise<void>;
   // Attraction Points
   getAttractionPoints(userId: string): Promise<AttractionPoint[]>;
   getAttractionPoint(id: number): Promise<AttractionPoint | undefined>;
@@ -62,6 +63,25 @@ export class MemStorage implements IStorage {
 
   /** Called after anything changes. A no-op here; FileStorage saves. */
   protected onChange(): void {}
+
+  async purgeExpired(now=Date.now()) {
+    let changed = false;
+    const fresh=(date:Date,days:number)=>date.getTime()>=now-days*86400000;
+    this.attractionPoints.forEach((v,id)=>{
+      if(!fresh(v.createdAt,30)){this.attractionPoints.delete(id);changed=true;}
+    });
+    this.zones.forEach((v,id)=>{
+      if(!fresh(v.createdAt,30) || (v.pointId!=null && !this.attractionPoints.has(v.pointId))){
+        this.zones.delete(id);changed=true;
+      }
+    });
+    this.feedback.forEach((v,id)=>{
+      if(!fresh(v.createdAt,30)){this.feedback.delete(id);changed=true;}
+    });
+    const kept=this.events.filter(v=>fresh(v.createdAt,90));
+    if(kept.length!==this.events.length){this.events=kept;changed=true;}
+    if(changed)this.onChange();
+  }
 
   constructor() {
     this.attractionPoints = new Map();
@@ -109,7 +129,10 @@ export class MemStorage implements IStorage {
 
   async deleteAttractionPoint(id: number): Promise<boolean> {
     const removed = this.attractionPoints.delete(id);
-    if (removed) this.onChange();
+    if (removed) {
+      this.zones.forEach((zone,zoneId)=>{if(zone.pointId===id)this.zones.delete(zoneId);});
+      this.onChange();
+    }
     return removed;
   }
 
@@ -202,6 +225,16 @@ export class MemStorage implements IStorage {
 
 // PostgreSQL-backed storage (Drizzle ORM). Used when DATABASE_URL is set.
 export class DbStorage implements IStorage {
+  async purgeExpired(now=Date.now()) {
+    const cutoff = new Date(now-30*86400000);
+    await db.transaction(async tx=>{
+      const expired = tx.select({id:attractionPoints.id}).from(attractionPoints).where(lt(attractionPoints.createdAt,cutoff));
+      await tx.delete(zones).where(or(lt(zones.createdAt,cutoff),inArray(zones.pointId,expired)));
+      await tx.delete(attractionPoints).where(lt(attractionPoints.createdAt,cutoff));
+      await tx.delete(feedback).where(lt(feedback.createdAt,cutoff));
+      await tx.delete(events).where(lt(events.createdAt,new Date(now-90*86400000)));
+    });
+  }
   async getAttractionPoints(userId: string): Promise<AttractionPoint[]> {
     return db.select().from(attractionPoints).where(eq(attractionPoints.userId, userId));
   }
@@ -225,11 +258,12 @@ export class DbStorage implements IStorage {
   }
 
   async deleteAttractionPoint(id: number): Promise<boolean> {
-    const rows = await db
-      .delete(attractionPoints)
-      .where(eq(attractionPoints.id, id))
-      .returning({ id: attractionPoints.id });
-    return rows.length > 0;
+    return db.transaction(async tx=>{
+      await tx.delete(zones).where(eq(zones.pointId,id));
+      const rows = await tx.delete(attractionPoints).where(eq(attractionPoints.id, id))
+        .returning({ id: attractionPoints.id });
+      return rows.length > 0;
+    });
   }
 
   async deleteAttractionPointsForUser(userId: string): Promise<void> {

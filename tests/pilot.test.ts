@@ -64,9 +64,24 @@ after(() => {
   server?.close();
 });
 
+const sessions = new Map<string,string>();
 async function request(path: string, method = "GET", data?: object, status = 200) {
+  // Fixture labels select independent cookie jars. No map identifier goes on the wire.
+  const label = (data as any)?.userId ?? new URL(path,url).searchParams.get("userId") ?? userId;
+  if (!sessions.has(label)) {
+    const seed = await nativeFetch(url + "/api/attraction-points");
+    assert.equal(seed.status,200);
+    sessions.set(label,seed.headers.get("set-cookie")!.split(";")[0]);
+  }
+  if(path!=="events" && typeof label==="string" && [userId,"other"].includes(label)){
+    path=path.replace(/\?userId=[^&]+/,"");
+    if(data && (data as any).userId) {
+      const {userId:unused,...rest}=data as any;
+      data=rest;
+    }
+  }
   const res = await nativeFetch(url + "/api/" + path, {
-    method, headers: {"Content-Type":"application/json"},
+    method, headers: {"Content-Type":"application/json", cookie:sessions.get(label)!},
     body: data ? JSON.stringify(data) : undefined,
   });
   assert.equal(res.status, status, path);
@@ -123,9 +138,8 @@ test("К месту, а не от него. Пересечение, разрыв
   width = 0.01;
   assert.equal((await calculate()).optimalArea,null);
   rejectAt = 37.65;
-  const failed = await calculate();
-  assert.equal(failed.mode,"circle");
-  assert.deepEqual(failed.failedTransports,["public_transport"]);
+  const failed = await request("zones/calculate","POST",{},503);
+  assert.equal(failed.mode,undefined);
   rejectAt = 0;
   assert.equal((await calculate()).mode,"isochrone");
   await reset();
@@ -146,8 +160,8 @@ test("Адрес жилья, превышение лимита на секунд
   await request("check-address","POST",{userId,lat:91,lng:37},400);
   const {results} = await request("check-address","POST",{userId,lat:55,lng:37});
   assert.deepEqual(results.map((r:any)=>r.withinLimit),[false,true]);
-  assert.equal((await request("geocode/search?q=test"))[0].displayName,"Тест");
-  assert.equal((await request("geocode/reverse?lat=55&lng=37")).latitude,55);
+  assert.equal((await request("geocode/search","POST",{q:"test"}))[0].displayName,"Тест");
+  assert.equal((await request("geocode/reverse","POST",{lat:55,lng:37})).latitude,55);
   await reset();
 });
 test("Отзывы, события и закрытые служебные страницы",async()=>{
@@ -288,10 +302,10 @@ test("429 даёт неизвестное время, а локальный пи
   await reset();
 });
 
-test("Обязательный идентификатор браузера и сброс с зависимыми зонами",async()=>{
-  for(const path of ["attraction-points","zones"])await request(path,"GET",undefined,400);
+test("Обязательный сеанс браузера и сброс с зависимыми зонами",async()=>{
+  assert.equal((await nativeFetch(url+"/api/zones")).status,401);
   for(const path of ["reset","zones/calculate","check-address"]){
-    for(const userId of [undefined,{},["x"]," ","x".repeat(65)])await request(path,"POST",{userId},400);
+    for(const userId of [{},["x"]," ","x".repeat(65)])await request(path,"POST",{userId},400);
   }
   const {storage}=await import("../server/storage-instance");
   const a=await add({name:"Работа"});
@@ -299,10 +313,11 @@ test("Обязательный идентификатор браузера и с
   assert.equal(edited.name,"Учёба");
   const custom=await request("attraction-points/"+a.id,"PATCH",{userId,type:"hobby",name:"Танцы"});
   assert.equal(custom.name,"Танцы");
-  await storage.createZone({userId,pointId:a.id,centerLatitude:55,centerLongitude:37,radiusMeters:5,zoneType:"ideal"});
+  const ownerId=(await storage.getAttractionPoint(a.id))!.userId;
+  await storage.createZone({userId:ownerId,pointId:a.id,centerLatitude:55,centerLongitude:37,radiusMeters:5,zoneType:"ideal"});
   await reset();
-  assert.deepEqual(await storage.getZones(userId),[]);
-  assert.deepEqual(await storage.getAttractionPoints(userId),[]);
+  assert.deepEqual(await storage.getZones(ownerId),[]);
+  assert.deepEqual(await storage.getAttractionPoints(ownerId),[]);
 });
 
 test("Отзывы принимают только ожидаемые поля и безопасно отображают старые записи",async t=>{
@@ -397,4 +412,47 @@ test("Для районов выбирается наибольшая площа
     [[[37,55],[38,55],[38,56],[37,56],[37,55]]]
   ]});
   assert.match(districtPolygon,/37\.000000 55\.000000/);
+});
+
+test("Два профиля. Знание владельца и номера точки не даёт прав на карту или отзыв", async () => {
+  await reset();
+  const a = await add();
+  const { storage } = await import("../server/storage-instance");
+  const realOwner = (await storage.getAttractionPoint(a.id))!.userId;
+  assert.ok(!("userId" in a));
+  assert.deepEqual(await request("attraction-points?userId=other"), []);
+  const other = sessions.get("other")!;
+  const second = async (path:string,method="GET",body?:object,cookie=other) =>
+    nativeFetch(url+"/api/"+path,{method,headers:{"Content-Type":"application/json",cookie},
+      body:body ? JSON.stringify(body):undefined});
+  assert.equal((await second("attraction-points?userId="+realOwner)).status,400);
+  const target="attraction-points/"+a.id;
+  assert.equal((await second(target,"PATCH",{userId:realOwner,name:"Другой"})).status,400);
+  assert.equal((await second(target,"PATCH",{name:"Другой"})).status,404);
+  assert.equal((await second(target,"DELETE")).status,404);
+  assert.equal((await second("zones/calculate","POST",{})).status,400);
+  assert.equal((await second("reset","POST",{})).status,204);
+  assert.equal((await second("reset","POST",{},other.slice(0,-2)+"XX")).status,401);
+  assert.equal((await second("reset","POST",{},"")).status,401);
+  const {id} = await request("feedback","POST",{rating:"like"},201);
+  assert.equal((await second("feedback/"+id,"PATCH",{comment:"Другой"})).status,404);
+  assert.deepEqual(await request("attraction-points"),[a]);
+  await reset();
+});
+
+test("Январские каникулы и выходные не входят в прогноз",async()=>{
+  const { nextServiceDay }=await import("../shared/journey");
+  assert.equal(nextServiceDay(new Date("2026-12-31T12:00:00Z")),"2027-01-11");
+});
+
+test("Исчерпанный бюджет прерывает расчёт до отправки и не мешает чтению карты",async t=>{
+  process.env.DGIS_API_KEY="fixture";
+  process.env.DGIS_LIMIT_ISOCHRONE="0";
+  t.after(()=>{delete process.env.DGIS_LIMIT_ISOCHRONE;delete process.env.DGIS_API_KEY;});
+  await add();
+  const before=calls.length;
+  await request("zones/calculate","POST",{},429);
+  assert.equal(calls.length,before);
+  assert.equal((await request("attraction-points")).length,1);
+  await reset();
 });

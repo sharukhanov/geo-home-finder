@@ -1,3 +1,4 @@
+import { allowStats, hasConsent } from "./metrics";
 import { useState, type RefObject } from "react";
 import { ArrowRight, Bus, Footprints, X, House } from "lucide-react";
 import { pointColor } from "./model";
@@ -111,7 +112,7 @@ export default function Guide({ dialog, approx }: { dialog: RefObject<HTMLDialog
       }}
     >
       <div>
-        <div className="guide-top">
+        <div className="guide-top" tabIndex={-1}>
           Как это работает
           <button className="close" aria-label="Закрыть" onClick={close}>
             <X size={20} />
@@ -129,6 +130,16 @@ export default function Guide({ dialog, approx }: { dialog: RefObject<HTMLDialog
             </p>
           )}
         </section>
+        {last && (
+          <label className="stats-choice">
+            <input
+              type="checkbox"
+              defaultChecked={hasConsent()}
+              onChange={(e) => allowStats(e.target.checked)}
+            />
+            Разрешить статистику нажатий и возвратов
+          </label>
+        )}
         <div className="guide-nav">
           {step > 0 && <button onClick={() => setStep(step - 1)}>Назад</button>}
           <span>
@@ -139,6 +150,9 @@ export default function Guide({ dialog, approx }: { dialog: RefObject<HTMLDialog
             {!last && <ArrowRight size={17} />}
           </button>
         </div>
+        <a className="privacy-link" href="/privacy" target="_blank" rel="noreferrer">
+          Как мы храним данные
+        </a>
       </div>
     </dialog>
   );

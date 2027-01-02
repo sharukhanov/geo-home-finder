@@ -2,7 +2,8 @@
 export function nextServiceDay(now = new Date()) {
   const d = new Date(now.getTime() + 3 * 3600_000);
   do d.setUTCDate(d.getUTCDate() + 1);
-  while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
+  // Skip the fixed January holiday interval. This is not a full transfer calendar.
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6 || (d.getUTCMonth()===0 && d.getUTCDate()<=8));
   return d.toISOString().slice(0, 10);
 }
 

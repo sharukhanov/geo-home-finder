@@ -24,7 +24,10 @@ export function nightStyle(style: StyleSpecification) {
     filter: ["in", ["get", "class"], ["literal", ["grass", "wood", "scrub"]]],
     paint: { "fill-color": "#18413e" },
   });
+  // Only the user's chosen categories should add pictograms to the base map.
+  style.layers = style.layers.filter((layer) => layer.type !== "symbol" || !!layer.layout?.["text-field"]);
   for (const layer of style.layers) {
+    if (layer.type === "symbol" && layer.layout) delete layer.layout["icon-image"];
     const id = layer.id;
     if (layer.type === "background") layer.paint = { "background-color": "#162431" };
     if (layer.type === "fill" && fills[id])

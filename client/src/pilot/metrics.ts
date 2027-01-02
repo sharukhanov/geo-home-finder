@@ -16,8 +16,25 @@ function visitorId() {
   }
   return visitor;
 }
+export function hasConsent() {
+  try {
+    return localStorage.getItem("fatera-stats") === "yes";
+  } catch {
+    return false;
+  }
+}
+export function allowStats(value: boolean) {
+  try {
+    localStorage.setItem("fatera-stats", value ? "yes" : "no");
+    visitor = undefined;
+    seen.clear();
+    if (value) measure("open");
+    else localStorage.removeItem("fatera-metrics-v2");
+  } catch {}
+}
 export function measure(name: Outcome | "view" | "click", target?: Action) {
   try {
+    if (!hasConsent()) return;
     const url = new URL(location.href);
     const ref = document.referrer && new URL(document.referrer);
     const source = channel(

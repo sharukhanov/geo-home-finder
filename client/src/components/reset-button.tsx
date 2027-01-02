@@ -13,7 +13,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { RotateCcw } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
-import { getUserId } from "@/lib/user-id";
 import { useToast } from "@/hooks/use-toast";
 
 interface ResetButtonProps {
@@ -33,7 +32,7 @@ export function ResetButton({ onReset, onClearSelectedPoint }: ResetButtonProps)
 
   const resetMutation = useMutation({
     mutationFn: async () => {
-      await apiRequest("POST", "/api/reset", { userId: getUserId() });
+      await apiRequest("POST", "/api/reset", {});
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/attraction-points"] });

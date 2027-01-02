@@ -1,3 +1,4 @@
+import {ProviderLimitError} from "./providers";
 // Geocoding orchestration: try each configured provider in order.
 // The provider implementations live in server/providers/.
 
@@ -21,7 +22,8 @@ export async function searchAddress(
       const results = await provider.search(trimmed, limit, submitted);
       if (results.length > 0) return results;
     } catch (err) {
-      console.error(`Geocoder "${provider.name}" search failed:`, err);
+      if(err instanceof ProviderLimitError) throw err;
+      console.error(`Geocoder "${provider.name}" search failed`);
     }
   }
   return [];
@@ -38,7 +40,8 @@ export async function reverseGeocode(
       const result = await provider.reverse(lat, lng);
       if (result) return result;
     } catch (err) {
-      console.error(`Geocoder "${provider.name}" reverse failed:`, err);
+      if(err instanceof ProviderLimitError) throw err;
+      console.error(`Geocoder "${provider.name}" reverse failed`);
     }
   }
   return null;
@@ -52,7 +55,7 @@ export async function findDistrictsInPolygon(area: MultiPolygon): Promise<string
     try {
       return await provider.districtsInPolygon(area);
     } catch (err) {
-      console.error(`Provider "${provider.name}" district lookup failed:`, err);
+      console.error(`Provider "${provider.name}" district lookup failed`);
     }
   }
   return [];

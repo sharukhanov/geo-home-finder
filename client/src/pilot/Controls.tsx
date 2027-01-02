@@ -76,7 +76,10 @@ export function SearchBox({
     setOpen(true);
     try {
       const query = text.trim();
-      const r = await fetch("/api/geocode/search?submitted=1&q=" + encodeURIComponent(query), {
+      const r = await fetch("/api/geocode/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ q: query, submitted: true }),
         signal: ctrl.signal,
       });
       if (!r.ok) throw Error();
@@ -291,6 +294,7 @@ export function Editor({
   return (
     <form
       className="editor"
+      autoComplete="off"
       onSubmit={(e) => {
         e.preventDefault();
         if (p.name.trim()) save({ ...p, address, name: p.name.trim() });
@@ -299,14 +303,26 @@ export function Editor({
       <h2>{p.id ? "Изменить точку" : "Новая точка притяжения"}</h2>
       <button type="button" className="location" onClick={() => changeAddress({ ...p, address })}>
         <MapPin size={18} />
-        <span aria-live="polite">{address}</span>
+        <span aria-live="polite">
+          {/^[-\d.]+, [-\d.]+$/.test(address) ? (
+            <>
+              Метка на карте <small>{address}</small>
+            </>
+          ) : (
+            address
+          )}
+        </span>
         <Pencil size={16} />
       </button>
-      <label htmlFor="point-name">Как назвать эту точку?</label>
+      <label htmlFor="place-caption">Название точки</label>
       <div className="name-wrap">
         <input
           className="name"
-          id="point-name"
+          id="place-caption"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="done"
           required
           maxLength={80}
           value={p.name}
@@ -368,7 +384,7 @@ export function Editor({
         })}
       </div>
       <div className="time">
-        <label htmlFor="point-minutes">Сколько времени вы готовы тратить на дорогу до этой точки?</label>
+        <label htmlFor="point-minutes">Сколько времени на дорогу до точки?</label>
         <Limit
           id="point-minutes"
           name={p.name}
@@ -380,9 +396,11 @@ export function Editor({
         />
       </div>
       {approx && <p className="explain">Оценка по прямой без учёта дорог</p>}
-      <button {...measured("save")} className="primary" disabled={!p.name.trim() || busy}>
-        {p.id ? "Сохранить изменения" : "Добавить точку притяжения"}
-      </button>
+      <div className="save-place">
+        <button {...measured("save")} className="primary" disabled={!p.name.trim() || busy}>
+          {p.id ? "Сохранить изменения" : "Добавить точку притяжения"}
+        </button>
+      </div>
       {!!p.id && (
         <button
           className="text danger"

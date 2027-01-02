@@ -3,7 +3,6 @@ import { useState, useEffect, useRef } from "react";
 import { Input } from "@/components/ui/input";
 import { Loader2, Search } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
-import { getUserId } from "@/lib/user-id";
 import { track } from "@/lib/track";
 import { searchAddress, type GeocodeResult } from "@/lib/map-utils";
 import { getPointType, TRANSPORT_LABELS } from "@/lib/point-types";
@@ -83,7 +82,6 @@ export function AddressCheck({ onPointSelected }: AddressCheckProps) {
     setChecked(null);
     try {
       const response = await apiRequest("POST", "/api/check-address", {
-        userId: getUserId(),
         lat: suggestion.latitude,
         lng: suggestion.longitude,
       });

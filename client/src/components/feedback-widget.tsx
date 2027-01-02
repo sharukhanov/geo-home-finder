@@ -3,7 +3,6 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ThumbsUp, ThumbsDown } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
-import { getUserId } from "@/lib/user-id";
 
 interface FeedbackWidgetProps {
   // Snapshot of what the user is rating, stored alongside the rating.
@@ -25,7 +24,6 @@ export function FeedbackWidget({ context }: FeedbackWidgetProps) {
     setRating(value);
     try {
       const response = await apiRequest("POST", "/api/feedback", {
-        userId: getUserId(),
         rating: value,
         context,
       });
@@ -48,7 +46,6 @@ export function FeedbackWidget({ context }: FeedbackWidgetProps) {
     try {
       await apiRequest("PATCH", `/api/feedback/${feedbackId}`, {
         comment,
-        userId: getUserId(),
       });
     } catch {
       setFailed(true);

@@ -47,7 +47,7 @@ export default function Home() {
   const { data: attractionPoints = NO_POINTS, isError } = useQuery<AttractionPoint[]>({
     queryKey: ["/api/attraction-points"],
     queryFn: async () => {
-      const response = await fetch(`/api/attraction-points?userId=${userId}`);
+      const response = await fetch(`/api/attraction-points`);
       if (!response.ok) throw new Error("Failed to fetch attraction points");
       return response.json();
     },
@@ -67,7 +67,7 @@ export default function Home() {
     mutationFn: async (id: number) => {
       await apiRequest(
         "DELETE",
-        `/api/attraction-points/${id}?userId=${encodeURIComponent(userId)}`,
+        `/api/attraction-points/${id}`,
       );
     },
     onSuccess: () => {
@@ -97,7 +97,7 @@ export default function Home() {
       try {
         const response = await fetch("/api/zones/calculate", {
           method: "POST", signal, headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId }),
+          body: JSON.stringify({}),
         });
         if (!response.ok) throw new Error("Calculation failed");
         const data: CalculateResponse = await response.json();

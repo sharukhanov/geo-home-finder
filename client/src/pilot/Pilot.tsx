@@ -52,7 +52,7 @@ const transportIcons: Record<string, typeof Car> = {
 };
 const origin: View = { kind: "start" };
 
-type Capabilities = { routing: boolean; livePilot: boolean };
+type Capabilities = { publicMode?: boolean; routing: boolean; livePilot: boolean };
 class Changed extends Error {}
 class TooManyRequests extends Error {}
 
@@ -62,7 +62,7 @@ function routingBody(points: Point[]) {
     ? {
         examplePoints: points.map(({ address, ...point }) => point),
       }
-    : { userId: getUserId() };
+    : {};
 }
 
 async function json<T>(url: string, signal: AbortSignal, body?: object): Promise<T> {
@@ -94,8 +94,7 @@ export default function Pilot() {
     staleTime: 0,
     refetchOnWindowFocus: true,
     retry: false,
-    queryFn: ({ signal }) =>
-      json<Point[]>("/api/attraction-points?userId=" + encodeURIComponent(userId), signal),
+    queryFn: ({ signal }) => json<Point[]>("/api/attraction-points", signal),
   });
   const config = useQuery({
     queryKey: ["pilot-settings"],
@@ -156,8 +155,9 @@ export default function Pilot() {
   const help = useRef<HTMLDialogElement>(null);
   const panel = useRef<HTMLElement>(null);
   const points = demo ?? saved.data ?? empty;
-  const missingKey = config.data?.livePilot && !config.data.routing;
-  const approx = !config.data?.livePilot && (!!demo || !config.data?.routing);
+  const missingKey =
+    !!config.data && !config.data.routing && (config.data.livePilot || (config.data.publicMode && !demo));
+  const approx = !missingKey && !config.data?.livePilot && (!!demo || !config.data?.routing);
   const ready = !!(config.data && (demo || saved.data));
   const [retry, setRetry] = useState(0);
   const signature = journeyKey(points);
@@ -296,10 +296,9 @@ export default function Pilot() {
       let next: Point[] = [];
       if (!demo) await client.cancelQueries({ queryKey: key });
       if (action === "reset") {
-        if (!demo) await apiRequest("POST", "/api/reset", { userId });
+        if (!demo) await apiRequest("POST", "/api/reset", {});
       } else if (point && action === "delete") {
-        if (!demo)
-          await apiRequest("DELETE", path + "/" + point.id + "?userId=" + encodeURIComponent(userId));
+        if (!demo) await apiRequest("DELETE", path + "/" + point.id);
         next = points.filter((p) => p.id !== point.id);
       } else if (point) {
         const { id, ...rest } = point;
@@ -320,9 +319,8 @@ export default function Pilot() {
             ? {
                 ...Object.fromEntries(changed.map((k) => [k, point[k]])),
                 previous: Object.fromEntries(changed.map((k) => [k, base[k]])),
-                userId,
               }
-            : { ...rest, userId };
+            : rest;
         const result: Point = demo
           ? { ...rest, id: id || Math.min(0, ...points.map((p) => p.id)) - 1 }
           : await (await apiRequest(id ? "PATCH" : "POST", path + (id ? "/" + id : ""), payload)).json();
@@ -417,6 +415,9 @@ export default function Pilot() {
       <button {...measured("example")} className="text example" onClick={() => exampleMode(true)}>
         Посмотреть пример <ArrowUpRight size={17} />
       </button>
+      <a className="privacy-link" href="/privacy" target="_blank" rel="noreferrer">
+        Как мы храним данные
+      </a>
     </>
   );
   const list = (
@@ -543,7 +544,10 @@ export default function Pilot() {
             aria-label="Как это работает"
             {...measured("help")}
             className="help"
-            onClick={() => help.current?.showModal()}
+            onClick={() => {
+              help.current?.showModal();
+              help.current?.querySelector<HTMLElement>(".guide-top")?.focus({ preventScroll: true });
+            }}
           >
             <CircleHelp size={20} />
             <span>Как это работает</span>
@@ -601,8 +605,8 @@ export default function Pilot() {
                 {result && showContours && (
                   <section className="zone-key" aria-label="Что означают цвета на карте">
                     <p>
-                      Цветной пунктир показывает, откуда вы успеете к точке того же цвета.
-                      {result.optimalArea && " Из зелёной зоны — ко всем точкам."}
+                      Пунктир — зона для точки того же цвета.
+                      {result.optimalArea && " Зелёная — для всех точек."}
                     </p>
                     <ul aria-label="Время в пути до каждой точки">
                       {points.map((point, index) => (
@@ -616,7 +620,11 @@ export default function Pilot() {
                     </ul>
                   </section>
                 )}
-                {approx && <span>Оценка по прямой без учёта дорог</span>}
+                {approx ? (
+                  <span>По прямой, без учёта дорог</span>
+                ) : (
+                  result && <span>Прогноз на {day.split("-").reverse().join(".")} · время по Москве</span>
+                )}
                 {result?.optimalArea && cityMap && (
                   <button
                     {...measured("amenities")}
@@ -756,6 +764,7 @@ export default function Pilot() {
                   {view.kind !== "start" && (
                     <button
                       className="back"
+                      aria-label="Назад"
                       onClick={() =>
                         go(view.kind === "add" && view.draft ? { kind: "edit", point: view.draft } : origin)
                       }

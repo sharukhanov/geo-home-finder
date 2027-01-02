@@ -34,6 +34,7 @@ export class FileStorage extends MemStorage {
   private writeFailed = false;
   private readFailed = false;
   private dirty = false;
+  get readable(){return !this.readFailed;}
 
   constructor(file: string) {
     super();
