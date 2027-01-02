@@ -1,3 +1,4 @@
+import { measured } from "./metrics";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Trees,
@@ -271,6 +272,7 @@ export default function Amenities({
         </div>
         {!!selected.length && (
           <button
+            {...measured("clear")}
             className="poi-clear"
             title="Сбросить все фильтры"
             aria-label="Сбросить все фильтры"
@@ -294,6 +296,9 @@ export default function Amenities({
           return (
             <button
               key={id}
+              {...measured(
+                section && section === id ? (id === "dining" ? "all_dining" : "all_entertainment") : id,
+              )}
               className={drillDown ? "poi-section" : undefined}
               style={{ "--poi-color": colors[id] } as React.CSSProperties}
               onClick={() => (drillDown ? openSection(id) : toggle(targets))}

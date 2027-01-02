@@ -1,3 +1,4 @@
+import { measured } from "./metrics";
 import { useMemo, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -192,7 +193,7 @@ export function SearchBox({
             : "Уточните адрес или выберите точку на карте."}
         </small>
       )}
-      <button className="primary" onClick={onMap}>
+      <button {...measured("pick")} className="primary" onClick={onMap}>
         <MapPinned size={20} />
         Выбрать на карте
       </button>
@@ -396,7 +397,7 @@ export function Editor({
       </div>
       {approx && <p className="explain">Оценка по прямой без учёта дорог</p>}
       <div className="save-place">
-        <button className="primary" disabled={!p.name.trim() || busy}>
+        <button {...measured("save")} className="primary" disabled={!p.name.trim() || busy}>
           {p.id ? "Сохранить изменения" : "Добавить точку притяжения"}
         </button>
       </div>

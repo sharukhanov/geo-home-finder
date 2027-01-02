@@ -46,6 +46,7 @@ test("Отдельные браузеры, дата первого визита,
   assert.equal(r.visitors, 4);
   assert.equal(r.newVisitors, 3);
   assert.equal(r.returning, 3);
+  assert.deepEqual(r.activeDays, [2, 1, 1]);
   assert.deepEqual(r.funnel, [4, 1, 1, 1]);
   assert.equal(r.success, 1);
   assert.equal(r.empty, 2);
@@ -71,4 +72,19 @@ test("Аналитика удаляет свободный текст и не п
   assert.doesNotMatch(clean.props!, /street/);
   assert.equal(normalizeEvent({ ...input, props: '{"v":2,"demo":false,"target":"xyz"}' }), null);
   assert.equal(normalizeEvent({ ...input, props: "{" }), null);
+});
+
+test("Перезагрузка в тот же день не считается повторным днём", () => {
+  const now = Date.parse("2027-01-02T12:00Z");
+  const rows = [0, 1, 2].map((n) => ({
+    userId: "one",
+    name: "open",
+    props: '{"v":2,"demo":false}',
+    createdAt: new Date(now - 3000 + n),
+  }));
+  const result = aggregate(rows, 7, false, now);
+  assert.equal(result.visitors, 1);
+  assert.equal(result.opens, 3);
+  assert.equal(result.returning, 0);
+  assert.deepEqual(result.activeDays, [1, 0, 0]);
 });

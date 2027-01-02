@@ -135,6 +135,11 @@ export function aggregate(
     newVisitors: cohorts.length,
     opens: active.reduce((n, v) => n + v.opens, 0),
     returning: active.filter((v) => v.days.size > 1 || v.first < start).length,
+    activeDays: [
+      active.filter((v) => v.days.size === 1).length,
+      active.filter((v) => v.days.size >= 2 && v.days.size <= 3).length,
+      active.filter((v) => v.days.size >= 4).length,
+    ],
     funnel: [1, 2, 3, 4].map((stage) => active.filter((v) => v.stage >= stage).length),
     retention,
     series,

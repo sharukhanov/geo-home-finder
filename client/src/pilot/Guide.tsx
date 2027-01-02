@@ -139,11 +139,6 @@ export default function Guide({ dialog, approx }: { dialog: RefObject<HTMLDialog
             {!last && <ArrowRight size={17} />}
           </button>
         </div>
-        {last && (
-          <a className="privacy-link" href="/privacy" target="_blank" rel="noreferrer">
-            Конфиденциальность
-          </a>
-        )}
       </div>
     </dialog>
   );

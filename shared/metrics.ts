@@ -1,6 +1,9 @@
 // Fixed identifiers only. No raw captions, URLs, search terms or map coordinates.
 export const actions = {
   example: "Посмотреть пример",
+  leave_example: "Выйти из примера",
+  edit: "Редактировать точку",
+  contact: "Связаться в Telegram",
   help: "Как это работает",
   pick: "Выбрать на карте",
   add: "Добавить ещё точку",

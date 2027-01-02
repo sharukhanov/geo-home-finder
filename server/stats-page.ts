@@ -67,7 +67,7 @@ export function renderStatsPage(r: Report, stale: boolean, status: string, quota
     `<main>
  <header><b>Fatera <i>Аналитика</i></b><a href="/api/feedback">Отзывы</a><form method="post" action="/admin/logout"><button>Выйти</button></form></header>
  <h1>Обзор пилота</h1>
- <p>Сбор статистики посещений и нажатий приостановлен. В отчёте остаются ранее собранные события. Расход запросов учитывается отдельно.</p>
+ <p>Посетитель — один браузер. Перезагрузка в тот же день увеличивает число открытий и не считается возвратом.</p>
  ${quota ? `<section><h2>Запросы к 2ГИС</h2><p>За весь период лимита этой копии. Расход ключа в других сервисах сюда не входит.</p>
  ${quota.map(q=>`<div class="line"><span>${escape(q.name)}</span><b>${q.used} из ${q.limit}</b></div>`).join("")}</section>` : ""}
  <nav><div>${[1, 7, 30, 90].map((d) => tab(d === 1 ? "Сегодня" : d + " дней", d, r.threads)).join("")}</div><div>${tab("Все источники", r.days, false)}${tab("Threads", r.days, true)}</div></nav>
@@ -100,6 +100,10 @@ export function renderStatsPage(r: Report, stale: boolean, status: string, quota
  <section><h2>Удержание новых посетителей</h2>
  <table><tr><th>День</th><th>Вернулись</th><th>В группе</th><th>Доля</th></tr>${r.retention.map((v) => `<tr><td>D${v.offset}</td><td>${v.returned}</td><td>${v.eligible}</td><td>${percent(v.returned, v.eligible)}</td></tr>`).join("")}</table>
  <p>Повторное открытие ровно на указанный день после первого визита. В группе только те, у кого этот день уже закончился. Для D30 выберите 90 дней.</p></section>
+ ${r.days > 1 ? `<section class="wide"><h2>Сколько дней заходили в сервис</h2>
+ <table><thead><tr><th>Дней за период</th><th>Браузеров</th><th>Доля</th></tr></thead>
+ <tbody>${r.activeDays.map((n,i)=>`<tr><td>${["1 день","2–3 дня","4 дня и больше"][i]}</td><td>${n}</td><td>${percent(n,r.visitors)}</td></tr>`).join("")}</tbody></table>
+ <p>Учитываем разные календарные дни по Москве в выбранном периоде.</p></section>` : ""}
  <section class="wide"><h2>Клики по кнопкам</h2>${clicks(false)}
  <p>Доля посетителей, нажавших кнопку, среди тех, кто её видел. Столбец «Кликов» включает повторные нажатия.</p>
  <details><summary>Действия в примере</summary>${clicks(true)}</details></section>
