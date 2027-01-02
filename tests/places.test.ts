@@ -167,4 +167,7 @@ test("Инфраструктура обращается только к OpenFree
     "https://tiles.openfreemap.org/planet",
     "https://tiles.openfreemap.org/planet/test/14/1/2.pbf",
   ]);
+  await source(signal, true);
+  assert.equal(urls.length, 3);
+  assert.equal(urls.at(-1), "https://tiles.openfreemap.org/planet");
 });

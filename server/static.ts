@@ -6,6 +6,8 @@
 // made the production bundle require a build tool that the image had pruned,
 // and the container died on start.
 
+import { phone } from "./map-session";
+import { registerPhoneMap } from "./phone-map";
 import express, { type Express } from "express";
 import fs from "fs";
 import path from "path";
@@ -46,12 +48,14 @@ export function serveStatic(app: Express) {
     throw new Error(`Could not find the build directory: ${distPath}, make sure to build the client first`);
   }
 
+  if (phone) registerPhoneMap(app);
   app.use(express.static(distPath, { index: false }));
 
   // Social crawlers ignore a relative og:image, and the deployed hostname is
   // not known at build time (it has already changed once), so the absolute URL
   // is filled in per request from the host we were actually reached on.
-  const template = fs.readFileSync(path.resolve(distPath, "index.html"), "utf-8");
+  const page = fs.readFileSync(path.resolve(distPath, "index.html"), "utf-8");
+  const template = phone ? page.replace("<head>", '<head><meta name="fatera-phone-map" content="local">') : page;
 
   app.use("*", (req, res) => {
     const origin = imageOrigin(req.get("host"), req.secure);

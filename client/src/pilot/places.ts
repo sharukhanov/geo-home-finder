@@ -1,3 +1,4 @@
+import { fetchMap } from "./mapResource";
 import { VectorTile } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
 import type { MultiPolygon } from "geojson";
@@ -192,13 +193,10 @@ export function collect(area: MultiPolygon, batches: Place[][]) {
 const cache = new Map<string, Place[]>();
 let template = "",
   expires = 0;
-export async function source(signal: AbortSignal) {
-  if (Date.now() < expires) return template;
-  const res = await fetch("https://tiles.openfreemap.org/planet", {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-  });
-  if (!res.ok) throw Error("source");
-  const url = (await res.json()).tiles?.[0];
+export async function source(signal: AbortSignal, refresh = false) {
+  if (!refresh && Date.now() < expires) return template;
+  const meta = await fetchMap("https://tiles.openfreemap.org/planet", signal, (r) => r.json());
+  const url = meta.tiles?.[0];
   if (typeof url !== "string" || !url.startsWith("https://tiles.openfreemap.org/planet/"))
     throw Error("tiles");
   template = url;
@@ -210,9 +208,8 @@ export async function loadTile(base: string, tile: Tile, signal: AbortSignal) {
   const url = base.replace("{z}", String(z)).replace("{x}", String(tile.x)).replace("{y}", String(tile.y));
   const hit = cache.get(url);
   if (hit) return hit;
-  const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]) });
-  if (!response.ok) throw Error("tile");
-  const places = readPlaces(await response.arrayBuffer(), tile);
+  const buffer = await fetchMap(url, signal, (r) => r.arrayBuffer());
+  const places = readPlaces(buffer, tile);
   cache.set(url, places);
   if (cache.size > 240) cache.delete(cache.keys().next().value!);
   return places;

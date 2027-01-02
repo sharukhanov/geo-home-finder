@@ -164,6 +164,7 @@ export default function Amenities({
   const [items, setItems] = useState<Place[]>([]);
   const [attempt, retry] = useState(0);
   const [progress, setProgress] = useState([0, 0]);
+  const refreshSource = useRef(false);
   const loaded = useRef(new Set<string>());
   const grid = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -180,7 +181,8 @@ export default function Amenities({
       }
       const pending = tiles.filter((t) => !loaded.current.has(t.x + "/" + t.y)).slice(0, pageSize);
       setProgress([loaded.current.size, tiles.length]);
-      const url = await source(signal);
+      const url = await source(signal, refreshSource.current);
+      refreshSource.current = false;
       let failures = 0;
       async function worker() {
         while (!signal.aborted && pending.length && failures < 5) {
@@ -328,7 +330,12 @@ export default function Amenities({
         {status === "large" && "Зона слишком велика. Уменьшите время в пути."}
         {status === "failed" && (
           <>
-            Часть данных недоступна. <button onClick={() => retry((i) => i + 1)}>Повторить</button>
+            {progress[0] ? "Загружена только часть зоны. Уже найденные места доступны." : "Не удалось загрузить места. Проверьте подключение к интернету."}{" "}
+            <button onClick={() => {
+              map.fire("retry-basemap");
+              refreshSource.current = true;
+              retry((i) => i + 1);
+            }}>Повторить</button>
           </>
         )}
         {status === "more" && (

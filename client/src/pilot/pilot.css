@@ -132,10 +132,12 @@
   position: absolute;
 }
 .pilot .map .leaflet-tile-container {
-  filter: invert(1) hue-rotate(174deg) saturate(0.58) brightness(1.3) contrast(0.82);
-}
-.pilot .map .leaflet-tile {
   filter: none;
+}
+/* Safari can skip filters on large, translated Leaflet containers. Tint each image instead. */
+.pilot .map img.leaflet-tile {
+  -webkit-filter: invert(1) grayscale(.82) sepia(.65) hue-rotate(158deg) saturate(1.9) brightness(1.4) contrast(.82);
+  filter: invert(1) grayscale(.82) sepia(.65) hue-rotate(158deg) saturate(1.9) brightness(1.4) contrast(.82);
 }
 .pilot .map .leaflet-control-attribution {
   background: #0b1520eb;

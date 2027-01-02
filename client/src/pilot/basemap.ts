@@ -1,3 +1,4 @@
+import { mapUrl, fetchMap } from "./mapResource";
 import L from "leaflet";
 import type { FeatureCollection, MultiPolygon } from "geojson";
 import { pointColor, type Area, type Point } from "./model";
@@ -180,15 +181,15 @@ export function addVector(map: L.Map, tiles: L.TileLayer, ready: (shown: GLMap |
     if (!map.hasLayer(tiles)) tiles.addTo(map);
     ready(undefined);
   }
-  const deadline = setTimeout(fallback, 10000);
+  const deadline = setTimeout(fallback, 25000);
   async function start() {
     if (!window.WebGL2RenderingContext || import.meta.env.VITE_MAP_TILE_URL) return fallback();
     const probe = document.createElement("canvas").getContext("webgl2");
     if (!probe) return fallback();
     probe.getExtension("WEBGL_lose_context")?.loseContext();
-    const res = await fetch("https://tiles.openfreemap.org/styles/dark", { signal: abort.signal });
-    if (!res.ok) return fallback();
-    const style = nightStyle(await res.json());
+    const style = nightStyle(await fetchMap(
+      "https://tiles.openfreemap.org/styles/dark", abort.signal, (r) => r.json(),
+    ));
     const [gl, { default: workerUrl }] = await Promise.all([
       import("maplibre-gl"),
       import("maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"),
@@ -199,6 +200,8 @@ export function addVector(map: L.Map, tiles: L.TileLayer, ready: (shown: GLMap |
     layer = L.maplibreGL({
       style,
       interactive: false,
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+      transformRequest: (url) => ({ url: mapUrl(url) }),
       attributionControl: {
         customAttribution:
           '© <a href="https://openmaptiles.org/">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -209,25 +212,18 @@ export function addVector(map: L.Map, tiles: L.TileLayer, ready: (shown: GLMap |
     container.style.visibility = "hidden";
     const view = layer.getMaplibreMap();
     view.on("webglcontextlost", fallback);
-    view.on("error", (event) => {
-      if (
-        event.error?.message?.includes("glyph") ||
-        ("sourceId" in event && event.sourceId === "openmaptiles")
-      )
-        fallback();
-    });
-    view.once("idle", () => {
-      if (!active) return;
-      if (
-        !view.isSourceLoaded("openmaptiles") ||
-        !view.queryRenderedFeatures().some((f) => f.layer.type === "symbol")
-      )
-        return fallback();
+    // A single missing glyph or tile must not tear down a working basemap.
+    // Wait for a labelled frame, including after a pan or a slow first render.
+    const show = () => {
+      if (!active || !view.getSource("openmaptiles") || !view.isSourceLoaded("openmaptiles") ||
+          !view.queryRenderedFeatures().some((f) => f.layer.type === "symbol")) return;
+      view.off("idle", show);
       clearTimeout(deadline);
       container.style.visibility = "visible";
       tiles.remove();
       ready(view);
-    });
+    };
+    view.on("idle", show);
   }
   start().catch(fallback);
   return stop;

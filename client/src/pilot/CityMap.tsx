@@ -70,7 +70,15 @@ export default function CityMap(props: Props) {
       if (!el.querySelector(".leaflet-tile-loaded")) setUnavailable(true);
     });
     tiles.on("tileload", () => setUnavailable(false));
-    const cleanupVector = addVector(m, tiles, setVector);
+    let cleanupVector = addVector(m, tiles, setVector);
+    const retryMap = () => {
+      // The same provider serves both the map and the places. Keep a working vector layer.
+      if (!m.hasLayer(tiles)) return;
+      cleanupVector();
+      cleanupVector = addVector(m, tiles, setVector);
+    };
+    m.on("retry-basemap", retryMap);
+    window.addEventListener("online", retryMap);
     m.on(
       "click",
       ({ latlng: { lat, lng } }) =>
@@ -82,6 +90,8 @@ export default function CityMap(props: Props) {
         }),
     );
     return () => {
+      window.removeEventListener("online", retryMap);
+      m.off("retry-basemap", retryMap);
       cleanupVector();
       m.remove();
       map.current = undefined;
