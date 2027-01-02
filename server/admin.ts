@@ -1,9 +1,10 @@
 import { getBudget } from "./providers/budget";
+import { localMonitor, phoneMonitor } from "./phone-metrics";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Express, Request, RequestHandler } from "express";
 import rateLimit from "express-rate-limit";
 import { storage } from "./storage-instance";
-import { renderLogin, renderStatsPage } from "./stats-page";
+import { renderLogin, renderStatsPage, renderPhonePage } from "./stats-page";
 import type { Report } from "./analytics";
 
 const ttl = 30 * 60000;
@@ -93,7 +94,7 @@ export function registerAdmin(app: Express) {
   };
   app.post("/admin/login", ownForm, attempts, (req, res) => {
     if (!equal(req.body?.token)) {
-      res.status(401).type("html").send(renderLogin(true));
+      res.status(401).type("html").send(renderLogin(true, localMonitor && req.body?.page === "phone"));
       return;
     }
     for (const [id, until] of Array.from(sessions)) if (until <= Date.now()) sessions.delete(id);
@@ -108,7 +109,7 @@ export function registerAdmin(app: Express) {
       maxAge: ttl,
       path: "/",
     });
-    res.redirect(303, "/admin");
+    res.redirect(303, localMonitor && req.body?.page === "phone" ? "/admin/phone" : "/admin");
   });
   app.post("/admin/logout", ownForm, (req, res) => {
     sessions.delete(getSession(req));
@@ -127,7 +128,7 @@ export function registerAdmin(app: Express) {
           let quota;
           try { if (process.env.DGIS_API_KEY) quota = getBudget().snapshot(); }
           catch { console.warn("Quota snapshot unavailable"); }
-          res.type("html").send(renderStatsPage(data, stale, storage.status(),quota));
+          res.type("html").send(renderStatsPage(data, stale, storage.status(),quota,localMonitor));
         }
         return;
       }
@@ -149,6 +150,17 @@ export function registerAdmin(app: Express) {
     dashboard,
   );
   app.get("/api/stats", adminHeaders, authorize(), dashboard);
+  if (localMonitor) {
+    app.get("/admin/phone", (req, res) => {
+      if (!canRead(req)) {
+        if (req.query.format === "json") return res.sendStatus(404);
+        return res.type("html").send(renderLogin(false, true));
+      }
+      const snapshot = phoneMonitor.snapshot();
+      if (req.query.format === "json") return res.json(snapshot);
+      res.type("html").send(renderPhonePage(snapshot));
+    });
+  }
   app.use("/admin", (_req, res) => {
     res.sendStatus(404);
   });

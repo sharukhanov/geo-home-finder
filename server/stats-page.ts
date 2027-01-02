@@ -1,5 +1,6 @@
 import type { Report } from "./analytics";
-import { actions } from "../shared/metrics";
+import { actions, type Action } from "../shared/metrics";
+import type { PhoneMonitor } from "./phone-metrics";
 
 const header = `<!doctype html><html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -34,18 +35,19 @@ const escape = (s: string) =>
 function percent(n: number, d: number) {
   return d ? ((n / d) * 100).toLocaleString("ru-RU", { maximumFractionDigits: 1 }) + "%" : "—";
 }
-export function renderLogin(error: boolean) {
+export function renderLogin(error: boolean, phone = false) {
   return (
     header +
     `<main class="login"><b>Fatera <i>Аналитика</i></b><h1>Вход</h1>
  <form method="post" action="/admin/login">
+ ${phone ? '<input type="hidden" name="page" value="phone">' : ""}
  <label>Ключ администратора<input type="password" name="token" autocomplete="current-password" maxlength="512" required></label>
  ${error ? '<p role="alert" class="warn">Ключ не подошёл. Проверьте его и повторите вход.</p>' : ""}
  <button>Войти</button></form><small>Сеанс действует 30 минут.</small></main></body></html>`
   );
 }
 
-export function renderStatsPage(r: Report, stale: boolean, status: string, quota?:{name:string,used:number,limit:number}[]) {
+export function renderStatsPage(r: Report, stale: boolean, status: string, quota?:{name:string,used:number,limit:number}[], localMonitor = false) {
   const url = (days: number, threads: boolean) =>
     "/admin?days=" + days + (threads ? "&amp;source=threads" : "");
   const tab = (label: string, days: number, threads: boolean) =>
@@ -67,6 +69,7 @@ export function renderStatsPage(r: Report, stale: boolean, status: string, quota
     `<main>
  <header><b>Fatera <i>Аналитика</i></b><a href="/api/feedback">Отзывы</a><form method="post" action="/admin/logout"><button>Выйти</button></form></header>
  <h1>Обзор пилота</h1>
+ ${localMonitor ? '<a href="/admin/phone">Проверка с телефона →</a>' : ""}
  <p>Посетитель — один браузер. Перезагрузка в тот же день увеличивает число открытий и не считается возвратом.</p>
  ${quota ? `<section><h2>Запросы к 2ГИС</h2><p>За весь период лимита этой копии. Расход ключа в других сервисах сюда не входит.</p>
  ${quota.map(q=>`<div class="line"><span>${escape(q.name)}</span><b>${q.used} из ${q.limit}</b></div>`).join("")}</section>` : ""}
@@ -124,4 +127,33 @@ export function renderStatsPage(r: Report, stale: boolean, status: string, quota
  </div><p>Посетитель — один браузер. Очистка данных браузера меняет идентификатор. Периоды считаются по Москве, включая сегодня. <a href="${url(r.days, r.threads)}&amp;format=json">Открыть сводку JSON</a></p>
  </main></body></html>`
   );
+}
+
+export function renderPhonePage({report:r,recent}:ReturnType<PhoneMonitor["snapshot"]>){
+  const labels:Record<string,string>={
+    open:"Открытие сервиса",point_map:"Выбор точки на карте",point_search:"Выбор адреса",
+    place_added:"Точка добавлена",zone_shown:"Зона найдена",zone_empty:"Зоны не пересекаются",
+    zone_error:"Ошибка расчёта",demo_zone:"Зона примера",
+  };
+  const time=(at:string|number)=>new Date(at).toLocaleTimeString("ru-RU",{timeZone:"Europe/Moscow"});
+  const name=(key:string,target?:Action)=>key==="click" && target?actions[target]:labels[key]??"Действие";
+  const clicks=r.targets.reduce((n,t)=>n+t.hits,0);
+  return header.replace("</head>",'<meta http-equiv="refresh" content="5"></head>')+
+  `<main><header><b>Fatera <i>Тест</i></b><a href="/admin">Обзор пилота</a><form method="post" action="/admin/logout"><button>Выйти</button></form></header>
+  <h1>Проверка с телефона</h1>
+  <p>Только тестовая Wi-Fi копия за последние два часа. Эти события не входят в основную сводку. Обновлено в ${time(r.asOf)} мск. Следующее обновление через 5 секунд.</p>
+  ${r.truncated?'<p class="warn">Показаны только последние 5 000 событий.</p>':""}
+  <section><div class="numbers">
+  <div><span>Браузеры</span><b>${r.visitors}</b></div>
+  <div><span>Открытия</span><b>${r.opens}</b></div>
+  <div><span>Нажатия</span><b>${clicks}</b></div>
+  <div><span>Добавили точку</span><b>${r.funnel[1]}</b></div>
+  </div></section>
+  <div class="grid"><section><h2>Последние действия</h2>
+  ${recent.length?`<table><tr><th>МСК</th><th>Действие</th><th>Режим</th></tr>${recent.map(row=>
+    `<tr><td>${time(row.at)}</td><td>${escape(name(row.name,row.target))}</td><td>${row.demo?"Пример":"Карта"}</td></tr>`).join("")}</table>`:"<p>Откройте тестовую ссылку на телефоне. Нажмите «Как это работает».</p>"}</section>
+  <section><h2>Клики по кнопкам</h2>
+  <table><tr><th>Кнопка</th><th>Видели</th><th>Нажали</th><th>Клики</th></tr>
+  ${r.targets.map(t=>`<tr><td>${escape(actions[t.target])}${t.demo?" · пример":""}</td><td>${t.views}</td><td>${t.clicked}</td><td>${t.hits}</td></tr>`).join("")}</table>
+  <p>«Видели» и «Нажали» учитывают уникальные браузеры. «Клики» включает повторные нажатия.</p></section></div></main></body></html>`;
 }

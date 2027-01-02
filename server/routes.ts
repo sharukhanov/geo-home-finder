@@ -1,4 +1,5 @@
 import { getBudget } from "./providers/budget";
+import { forwardPhoneEvent, registerPhoneReceiver, relayEnabled } from "./phone-metrics";
 import { mapSession, owner, publicRecord, publicMode } from "./map-session";
 import { getPointType } from "@shared/point-types";
 import type { Express, RequestHandler } from "express";
@@ -274,6 +275,7 @@ async function routingPoints(req: Request) {
 
 export async function registerRoutes(app: Express): Promise<Server> {
   registerAdmin(app);
+  registerPhoneReceiver(app);
   app.get("/api/admin/quota",adminHeaders,authorize(),(_req,res)=>{
     res.json(getBudget().snapshot());
   });
@@ -285,9 +287,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const parsed = insertEventSchema.safeParse(req.body);
     try {
       const event = parsed.success && normalizeEvent(parsed.data);
+      if (relayEnabled) {
+        if (!event) return res.sendStatus(400);
+        return res.sendStatus(await forwardPhoneEvent(event) ? 204 : 503);
+      }
       if (event) await storage.createEvent(event);
     } catch {
       console.error("Failed to record event");
+      if (relayEnabled) return res.sendStatus(503);
     }
     res.status(204).send();
   });
