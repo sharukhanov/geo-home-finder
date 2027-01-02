@@ -1902,6 +1902,24 @@ body:has(.pilot) {
 .pilot aside {
   overscroll-behavior: contain;
 }
+.pilot .contact-link {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: none;
+}
+.pilot .contact-link span {
+  color: var(--mint);
+  font-weight: 500;
+}
+.pilot .contact-link:is(:hover, :focus-visible) span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .pilot .privacy-link {
   display: block;
   text-align: center;
@@ -1910,19 +1928,6 @@ body:has(.pilot) {
   padding: 8px;
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-.pilot .stats-choice {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 14px;
-  margin-bottom: 16px;
-}
-.pilot .stats-choice input {
-  width: 20px;
-  height: 20px;
-  flex: none;
-  accent-color: var(--mint);
 }
 .pilot .guide-top:focus {
   outline: none;
@@ -2057,9 +2062,6 @@ body:has(.pilot) {
   }
   .pilot:has(.focus-area) aside[data-tall="false"] {
     max-height: clamp(112px, calc(var(--app-h, 100dvh) - 425px), 36dvh);
-  }
-  .pilot .first .privacy-link {
-    padding-block: 4px;
   }
 }
 

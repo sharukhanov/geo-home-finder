@@ -1,3 +1,4 @@
+import { clearLegacyMetrics } from "./metrics";
 import { journeyKey, nextServiceDay } from "@shared/journey";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,7 +20,6 @@ import {
 } from "lucide-react";
 import { getUserId } from "@/lib/user-id";
 import { apiRequest } from "@/lib/queryClient";
-import { measure, measured } from "./metrics";
 import { actions } from "@shared/metrics";
 import { TRANSPORT_CHOICES } from "@/lib/point-types";
 import type { GeocodeResult } from "@/lib/map-utils";
@@ -210,9 +210,7 @@ export default function Pilot() {
   useEffect(() => {
     if (area.error instanceof Changed) refreshChanged();
   }, [area.error]);
-  useEffect(() => {
-    measure("open");
-  }, []);
+  useEffect(clearLegacyMetrics, []);
   useEffect(() => {
     if (!folded) panel.current?.scrollTo(0, 0);
   }, [view, folded]);
@@ -325,7 +323,6 @@ export default function Pilot() {
           ? { ...rest, id: id || Math.min(0, ...points.map((p) => p.id)) - 1 }
           : await (await apiRequest(id ? "PATCH" : "POST", path + (id ? "/" + id : ""), payload)).json();
         next = id ? points.map((p) => (p.id === id ? result : p)) : [...points, result];
-        if (!demo && !id) measure("place_added");
       } else return;
       if (demo) {
         if (next.length) setDemo(next);
@@ -352,13 +349,6 @@ export default function Pilot() {
   const editing = view.kind === "edit" ? view.point : undefined;
   const selected = editing ? coords(editing) : undefined;
   const result = area.data;
-  useEffect(() => {
-    if (approx || !points.length) return;
-    if (result) {
-      if (demo) measure("demo_zone");
-      else measure(result.optimalArea ? "zone_shown" : "zone_empty");
-    } else if (area.isError && !demo) measure("zone_error");
-  }, [result, area.isError, approx, demo, points.length]);
   const browsing = !!(
     explore === signature &&
     cityMap &&
@@ -406,18 +396,12 @@ export default function Pilot() {
       <p>Отметьте важные для вас места и задайте время в пути. Мы покажем оптимальную зону проживания.</p>
       <SearchBox
         label="Адрес первой точки притяжения"
-        onSelect={(point) => {
-          if (!demo) measure("point_search");
-          choose(point);
-        }}
+        onSelect={choose}
         onMap={placing}
       />
-      <button {...measured("example")} className="text example" onClick={() => exampleMode(true)}>
+      <button className="text example" onClick={() => exampleMode(true)}>
         Посмотреть пример <ArrowUpRight size={17} />
       </button>
-      <a className="privacy-link" href="/privacy" target="_blank" rel="noreferrer">
-        Как мы храним данные
-      </a>
     </>
   );
   const list = (
@@ -425,7 +409,6 @@ export default function Pilot() {
       <div className="list-heading">
         <h1>Точки притяжения</h1>
         <button
-          {...measured("add")}
           className="quick-add"
           aria-label="Добавить точку притяжения"
           onClick={() => go({ kind: "add" })}
@@ -497,7 +480,7 @@ export default function Pilot() {
         </p>
       )}
 
-      <button {...measured("add")} className="primary add-point" onClick={() => go({ kind: "add" })}>
+      <button className="primary add-point" onClick={() => go({ kind: "add" })}>
         <Plus size={19} />
         Добавить точку притяжения
       </button>
@@ -512,7 +495,7 @@ export default function Pilot() {
             </button>
           </div>
         ) : (
-          <button {...measured("reset")} className="restart" onClick={() => setReset(true)}>
+          <button className="restart" onClick={() => setReset(true)}>
             <RotateCcw size={17} />
             Начать заново
           </button>
@@ -542,7 +525,6 @@ export default function Pilot() {
           )}
           <button
             aria-label="Как это работает"
-            {...measured("help")}
             className="help"
             onClick={() => {
               help.current?.showModal();
@@ -565,10 +547,7 @@ export default function Pilot() {
         preview={approx}
         showContours={!browsing && showContours}
         collapsed={collapsed}
-        onPick={(point) => {
-          if (!demo) measure("point_map");
-          choose(point);
-        }}
+        onPick={choose}
         editing={!!editing || view.kind === "add"}
         onGroup={setOpenGroup}
         onEdit={edit}
@@ -627,7 +606,6 @@ export default function Pilot() {
                 )}
                 {result?.optimalArea && cityMap && (
                   <button
-                    {...measured("amenities")}
                     className="poi-launch"
                     onClick={() => {
                       setFocusArea(true);
@@ -653,7 +631,6 @@ export default function Pilot() {
             )}
             {!browsing && view.kind === "start" && canCompare && (
               <button
-                {...measured("zones")}
                 className="focus-area"
                 aria-expanded={showContours}
                 onClick={() => {
@@ -774,11 +751,12 @@ export default function Pilot() {
                     </button>
                   )}
                   {view.kind === "start" ? (
-                    initial ? (
-                      intro
-                    ) : (
-                      list
-                    )
+                    <>
+                      {initial ? intro : list}
+                      <a className="contact-link" href="https://t.me/sharukhanov" target="_blank" rel="noreferrer">
+                        Telegram для связи <span>@sharukhanov</span>
+                      </a>
+                    </>
                   ) : view.kind === "edit" ? (
                     <Editor
                       key={view.point.id}
@@ -797,10 +775,7 @@ export default function Pilot() {
 
                       <SearchBox
                         label="Адрес точки притяжения"
-                        onSelect={(point) => {
-                          if (!demo) measure("point_search");
-                          choose(point);
-                        }}
+                        onSelect={choose}
                         onMap={placing}
                       />
                     </>

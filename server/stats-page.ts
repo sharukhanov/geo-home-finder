@@ -67,7 +67,7 @@ export function renderStatsPage(r: Report, stale: boolean, status: string, quota
     `<main>
  <header><b>Fatera <i>Аналитика</i></b><a href="/api/feedback">Отзывы</a><form method="post" action="/admin/logout"><button>Выйти</button></form></header>
  <h1>Обзор пилота</h1>
- <p>Посещения и конверсия учитывают только тех, кто разрешил статистику в справке.</p>
+ <p>Сбор статистики посещений и нажатий приостановлен. В отчёте остаются ранее собранные события. Расход запросов учитывается отдельно.</p>
  ${quota ? `<section><h2>Запросы к 2ГИС</h2><p>За весь период лимита этой копии. Расход ключа в других сервисах сюда не входит.</p>
  ${quota.map(q=>`<div class="line"><span>${escape(q.name)}</span><b>${q.used} из ${q.limit}</b></div>`).join("")}</section>` : ""}
  <nav><div>${[1, 7, 30, 90].map((d) => tab(d === 1 ? "Сегодня" : d + " дней", d, r.threads)).join("")}</div><div>${tab("Все источники", r.days, false)}${tab("Threads", r.days, true)}</div></nav>
