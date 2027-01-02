@@ -26,6 +26,7 @@ import type { GeocodeResult } from "@/lib/map-utils";
 import type { CalculateResponse } from "@/lib/geo-types";
 import Amenities from "./Amenities";
 import Guide from "./Guide";
+import PanelHandle from "./PanelHandle";
 import {
   sameDestination,
   containedPoint,
@@ -121,9 +122,6 @@ export default function Pilot() {
   }
   const [view, setView] = useState<View>(origin);
   const [picking, setPicking] = useState(false);
-  const [tall, setTall] = useState(false);
-  const dragStart = useRef<number>();
-  const swiped = useRef(false);
   const [folded, setFolded] = useState(false);
   const [focusArea, setFocusArea] = useState(true);
   const channel = useRef<BroadcastChannel>();
@@ -238,7 +236,6 @@ export default function Pilot() {
     setDup(undefined);
     setOpenGroup([]);
 
-    setTall(false);
     setExplore(undefined);
     setView(next);
     setPicking(choose);
@@ -633,7 +630,6 @@ export default function Pilot() {
                     className="poi-launch"
                     onClick={() => {
                       setFocusArea(true);
-                      setTall(false);
                       setFolded(false);
                       setReset(false);
                       setOpenGroup([]);
@@ -659,7 +655,6 @@ export default function Pilot() {
                 className="focus-area"
                 aria-expanded={showContours}
                 onClick={() => {
-                  setTall(false);
                   setFocusArea((v) => !v);
                 }}
               >
@@ -698,7 +693,6 @@ export default function Pilot() {
         </div>
       )}
       <aside
-        data-tall={tall}
         hidden={collapsed}
         ref={panel}
         className={browsing ? "poi-panel" : initial ? "first" : ""}
@@ -712,36 +706,10 @@ export default function Pilot() {
           />
         ) : (
           <>
-            <button
-              className="fold"
-              aria-label="Свернуть панель"
-              onPointerDown={(e) => {
-                swiped.current = false;
-                if (!window.matchMedia("(max-width: 860px)").matches) return;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                dragStart.current = e.clientY;
-              }}
-              onPointerCancel={() => {
-                dragStart.current = undefined;
-              }}
-              onPointerUp={(e) => {
-                if (dragStart.current === undefined) return;
-                const distance = e.clientY - dragStart.current;
-                dragStart.current = undefined;
-                if (Math.abs(distance) < 28) return;
-                swiped.current = true;
-                if (distance > 0 && !tall) setFolded(true);
-                setTall(distance < 0);
-              }}
-              onClick={(e) => {
-                if (!swiped.current || e.detail === 0) {
-                  setTall(false);
-                  setFolded(true);
-                }
-              }}
-            >
-              <ChevronDown size={17} />
-            </button>
+            <PanelHandle
+              key={[view.kind, initial, folded, showContours].join("/")}
+              fold={() => setFolded(true)}
+            />
             <div className="inner" key={view.kind + (initial ? "-first" : "")}>
               {!ready ? (
                 saved.isError || config.isError ? (
